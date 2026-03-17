@@ -1,0 +1,775 @@
+from __future__ import annotations
+
+import os
+import statistics
+from dataclasses import dataclass
+from typing import Iterable
+
+import pandas as pd
+import requests
+
+from k_machine.config import ATS_EDGE_THRESHOLDS, MLB_TEAM_ALIASES
+from k_machine.features.baseline import resolve_pitcher_name
+from k_machine.odds.cache import load_line_cache, upsert_line_quotes
+
+
+ODDS_API_BASE_URL = "https://api.the-odds-api.com/v4"
+ODDS_API_SPORT = "baseball_mlb"
+ODDS_API_MARKET = "pitcher_strikeouts"
+
+
+def normalize_pitcher_key(name: str) -> str:
+    return " ".join((name or "").casefold().split())
+
+
+def normalize_team_code(team: str) -> str:
+    return (team or "").strip().upper()
+
+
+def normalize_team_name(team_name: str) -> str:
+    return " ".join((team_name or "").casefold().replace(".", "").split())
+
+
+TEAM_NAME_TO_CODE = {
+    normalize_team_name(alias): code
+    for code, aliases in MLB_TEAM_ALIASES.items()
+    for alias in aliases
+}
+
+
+@dataclass(frozen=True)
+class MatchupRequest:
+    game_date: pd.Timestamp
+    pitcher: str
+    pitcher_team: str
+    opponent_team: str
+    home_start: bool
+
+
+@dataclass(frozen=True)
+class OddsFetchSummary:
+    requested_matchups: int
+    fetched_matchups: int
+    skipped_cached_matchups: int
+    quotes_saved: int
+    api_requests_made: int
+
+
+def line_matchup_key(
+    game_date: pd.Timestamp,
+    pitcher: str,
+    opponent_team: str,
+    home_start: bool,
+) -> str:
+    return "|".join(
+        [
+            pd.to_datetime(game_date).strftime("%Y-%m-%d"),
+            normalize_pitcher_key(pitcher),
+            normalize_team_code(opponent_team),
+            str(int(bool(home_start))),
+        ]
+    )
+
+
+def _quotes_for_matchup(
+    quotes: list[dict],
+    game_date: pd.Timestamp,
+    pitcher: str,
+    opponent_team: str,
+    home_start: bool,
+) -> list[dict]:
+    key = line_matchup_key(game_date, pitcher, opponent_team, home_start)
+    return [
+        quote
+        for quote in quotes
+        if line_matchup_key(
+            pd.to_datetime(quote["game_date"]),
+            str(quote["pitcher"]),
+            str(quote["opponent_team"]),
+            bool(quote["home_start"]),
+        )
+        == key
+    ]
+
+
+def summarize_line_quotes(quotes: list[dict]) -> dict | None:
+    if not quotes:
+        return None
+    lines = sorted(float(quote["line"]) for quote in quotes)
+    consensus_line = float(statistics.median(lines))
+    return {
+        "line": consensus_line,
+        "bookmaker_count": len(quotes),
+        "line_min": float(min(lines)),
+        "line_max": float(max(lines)),
+        "bookmakers": [
+            {
+                "key": quote.get("bookmaker_key"),
+                "title": quote.get("bookmaker_title"),
+                "line": float(quote["line"]),
+                "over_price": quote.get("over_price"),
+                "under_price": quote.get("under_price"),
+            }
+            for quote in sorted(quotes, key=lambda item: str(item.get("bookmaker_title", "")))
+        ],
+        "source": str(quotes[0].get("source", "cache")),
+        "retrieved_at": str(quotes[0].get("retrieved_at", "")),
+    }
+
+
+def matchup_has_cached_quotes(
+    *,
+    game_date: pd.Timestamp,
+    pitcher: str,
+    opponent_team: str,
+    home_start: bool,
+    source_prefix: str | None = None,
+) -> bool:
+    quotes = _quotes_for_matchup(
+        quotes=load_line_cache(),
+        game_date=game_date,
+        pitcher=pitcher,
+        opponent_team=opponent_team,
+        home_start=home_start,
+    )
+    if source_prefix is None:
+        return bool(quotes)
+    return any(str(quote.get("source", "")).startswith(source_prefix) for quote in quotes)
+
+
+def filter_missing_cached_matchups(
+    matchups: Iterable[MatchupRequest],
+    *,
+    source_prefix: str | None = None,
+) -> tuple[list[MatchupRequest], list[MatchupRequest]]:
+    missing: list[MatchupRequest] = []
+    cached: list[MatchupRequest] = []
+    for matchup in matchups:
+        if matchup_has_cached_quotes(
+            game_date=matchup.game_date,
+            pitcher=matchup.pitcher,
+            opponent_team=matchup.opponent_team,
+            home_start=matchup.home_start,
+            source_prefix=source_prefix,
+        ):
+            cached.append(matchup)
+        else:
+            missing.append(matchup)
+    return missing, cached
+
+
+def determine_line_side(value: float | int | None, line: float | None) -> str | None:
+    if value is None or line is None:
+        return None
+    numeric_value = float(value)
+    numeric_line = float(line)
+    if numeric_value > numeric_line:
+        return "over"
+    if numeric_value < numeric_line:
+        return "under"
+    return "push"
+
+
+def compare_prediction_to_line(
+    *,
+    predicted_strikeouts: float,
+    line_summary: dict | None,
+    actual_strikeouts: float | None = None,
+) -> dict | None:
+    if line_summary is None:
+        return None
+
+    line_value = float(line_summary["line"])
+    predicted_side = determine_line_side(predicted_strikeouts, line_value)
+    actual_side = determine_line_side(actual_strikeouts, line_value) if actual_strikeouts is not None else None
+    ats_outcome = None
+    if actual_side is not None:
+        if predicted_side == "push" or actual_side == "push":
+            ats_outcome = "push"
+        elif predicted_side == actual_side:
+            ats_outcome = "win"
+        else:
+            ats_outcome = "loss"
+
+    return {
+        "line": line_value,
+        "predicted_side": predicted_side,
+        "predicted_edge": float(predicted_strikeouts - line_value),
+        "actual_strikeouts": (float(actual_strikeouts) if actual_strikeouts is not None else None),
+        "actual_side": actual_side,
+        "ats_outcome": ats_outcome,
+        "bookmaker_count": line_summary.get("bookmaker_count"),
+        "line_min": line_summary.get("line_min"),
+        "line_max": line_summary.get("line_max"),
+        "source": line_summary.get("source"),
+        "retrieved_at": line_summary.get("retrieved_at"),
+        "bookmakers": line_summary.get("bookmakers", []),
+    }
+
+
+def lookup_actual_strikeouts(
+    starts: pd.DataFrame,
+    pitcher: str,
+    opponent_team: str,
+    game_date: pd.Timestamp,
+    home_start: bool,
+) -> float | None:
+    game_day = pd.to_datetime(game_date).normalize()
+    rows = starts[
+        (starts["player_name"] == pitcher)
+        & (starts["batting_team"].str.upper() == normalize_team_code(opponent_team))
+        & (starts["home_start"].astype(bool) == bool(home_start))
+        & (pd.to_datetime(starts["game_date"]).dt.normalize() == game_day)
+    ]
+    if rows.empty:
+        return None
+    return float(rows.iloc[0]["strikeouts"])
+
+
+def find_cached_line_summary(
+    *,
+    game_date: pd.Timestamp,
+    pitcher: str,
+    opponent_team: str,
+    home_start: bool,
+) -> dict | None:
+    quotes = _quotes_for_matchup(
+        quotes=load_line_cache(),
+        game_date=game_date,
+        pitcher=pitcher,
+        opponent_team=opponent_team,
+        home_start=home_start,
+    )
+    return summarize_line_quotes(quotes)
+
+
+def _to_eastern_local_date(value: str) -> pd.Timestamp:
+    return pd.to_datetime(value, utc=True).tz_convert("America/New_York").normalize().tz_localize(None)
+
+
+def _resolve_event_team_code(team_name: str) -> str | None:
+    return TEAM_NAME_TO_CODE.get(normalize_team_name(team_name))
+
+
+def _odds_api_key() -> str | None:
+    value = os.environ.get("ODDS_API_KEY", "").strip()
+    return value or None
+
+
+def _fetch_events_for_date(game_date: pd.Timestamp, api_key: str) -> list[dict]:
+    response = requests.get(
+        f"{ODDS_API_BASE_URL}/sports/{ODDS_API_SPORT}/events",
+        params={"apiKey": api_key},
+        timeout=30,
+    )
+    response.raise_for_status()
+    events = response.json()
+    target_day = pd.to_datetime(game_date).normalize()
+    return [
+        event
+        for event in events
+        if _to_eastern_local_date(event["commence_time"]) == target_day
+    ]
+
+
+def _fetch_event_props(event_id: str, api_key: str) -> dict:
+    response = requests.get(
+        f"{ODDS_API_BASE_URL}/sports/{ODDS_API_SPORT}/events/{event_id}/odds",
+        params={
+            "apiKey": api_key,
+            "regions": "us",
+            "markets": ODDS_API_MARKET,
+            "oddsFormat": "american",
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _fetch_historical_events_for_date(
+    *,
+    game_date: pd.Timestamp,
+    snapshot_time_utc: str,
+    api_key: str,
+) -> dict:
+    day = pd.to_datetime(game_date).normalize()
+    response = requests.get(
+        f"{ODDS_API_BASE_URL}/historical/sports/{ODDS_API_SPORT}/events",
+        params={
+            "apiKey": api_key,
+            "date": f"{day.strftime('%Y-%m-%d')}T{snapshot_time_utc}",
+            "commenceTimeFrom": f"{day.strftime('%Y-%m-%d')}T00:00:00Z",
+            "commenceTimeTo": f"{day.strftime('%Y-%m-%d')}T23:59:59Z",
+            "dateFormat": "iso",
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _fetch_historical_event_props(
+    *,
+    event_id: str,
+    snapshot_date: str,
+    api_key: str,
+) -> dict:
+    response = requests.get(
+        f"{ODDS_API_BASE_URL}/historical/sports/{ODDS_API_SPORT}/events/{event_id}/odds",
+        params={
+            "apiKey": api_key,
+            "regions": "us",
+            "markets": ODDS_API_MARKET,
+            "oddsFormat": "american",
+            "date": snapshot_date,
+        },
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _extract_contextualized_quotes(
+    matchup: MatchupRequest,
+    event: dict,
+    event_props: dict,
+) -> list[dict]:
+    target_pitcher_key = normalize_pitcher_key(matchup.pitcher)
+    contextualized_quotes: list[dict] = []
+    for bookmaker in event_props.get("bookmakers", []):
+        for market in bookmaker.get("markets", []):
+            if market.get("key") != ODDS_API_MARKET:
+                continue
+
+            grouped: dict[tuple[str, float], dict[str, float | None]] = {}
+            for outcome in market.get("outcomes", []):
+                description = str(outcome.get("description") or "")
+                point = outcome.get("point")
+                if point is None or normalize_pitcher_key(description) != target_pitcher_key:
+                    continue
+                name = str(outcome.get("name", "")).strip().lower()
+                group = grouped.setdefault((description, float(point)), {"over_price": None, "under_price": None})
+                price = outcome.get("price")
+                if name == "over":
+                    group["over_price"] = float(price) if price is not None else None
+                elif name == "under":
+                    group["under_price"] = float(price) if price is not None else None
+
+            for (description, line_value), price_info in grouped.items():
+                contextualized_quotes.append(
+                    {
+                        "game_date": pd.to_datetime(matchup.game_date).strftime("%Y-%m-%d"),
+                        "pitcher": description,
+                        "pitcher_key": target_pitcher_key,
+                        "pitcher_team": normalize_team_code(matchup.pitcher_team),
+                        "opponent_team": normalize_team_code(matchup.opponent_team),
+                        "home_start": bool(matchup.home_start),
+                        "event_id": str(event.get("id", "")),
+                        "bookmaker_key": str(bookmaker.get("key", "")),
+                        "bookmaker_title": str(bookmaker.get("title", "")),
+                        "line": float(line_value),
+                        "over_price": price_info["over_price"],
+                        "under_price": price_info["under_price"],
+                        "source": "the_odds_api_live",
+                        "retrieved_at": pd.Timestamp.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    }
+                )
+    return contextualized_quotes
+
+
+def refresh_live_lines_for_matchups(
+    matchups: list[MatchupRequest],
+    *,
+    force_refresh: bool = False,
+) -> OddsFetchSummary:
+    if not matchups:
+        return OddsFetchSummary(0, 0, 0, 0, 0)
+    api_key = _odds_api_key()
+    if api_key is None:
+        return OddsFetchSummary(len(matchups), 0, 0, 0, 0)
+
+    target_matchups = list(matchups)
+    skipped_cached = 0
+    if not force_refresh:
+        target_matchups, cached_matchups = filter_missing_cached_matchups(
+            target_matchups,
+            source_prefix="the_odds_api_",
+        )
+        skipped_cached = len(cached_matchups)
+    if not target_matchups:
+        return OddsFetchSummary(len(matchups), 0, skipped_cached, 0, 0)
+
+    grouped_matchups: dict[str, list[MatchupRequest]] = {}
+    for matchup in target_matchups:
+        day_key = pd.to_datetime(matchup.game_date).strftime("%Y-%m-%d")
+        grouped_matchups.setdefault(day_key, []).append(matchup)
+
+    all_quotes: list[dict] = []
+    api_requests_made = 0
+    for day_key, day_matchups in grouped_matchups.items():
+        game_date = pd.to_datetime(day_key)
+        events = _fetch_events_for_date(game_date, api_key)
+        api_requests_made += 1
+        event_lookup = {
+            (
+                _resolve_event_team_code(str(event.get("home_team", ""))),
+                _resolve_event_team_code(str(event.get("away_team", ""))),
+            ): event
+            for event in events
+        }
+        fetched_event_props: dict[str, dict] = {}
+        for matchup in day_matchups:
+            event_key = (
+                normalize_team_code(matchup.pitcher_team) if matchup.home_start else normalize_team_code(matchup.opponent_team),
+                normalize_team_code(matchup.opponent_team) if matchup.home_start else normalize_team_code(matchup.pitcher_team),
+            )
+            event = event_lookup.get(event_key)
+            if event is None:
+                continue
+            event_id = str(event.get("id", ""))
+            if event_id not in fetched_event_props:
+                fetched_event_props[event_id] = _fetch_event_props(event_id, api_key)
+                api_requests_made += 1
+            all_quotes.extend(_extract_contextualized_quotes(matchup, event, fetched_event_props[event_id]))
+
+    if all_quotes:
+        upsert_line_quotes(all_quotes)
+    unique_fetched_matchups = {
+        line_matchup_key(quote["game_date"], quote["pitcher"], quote["opponent_team"], bool(quote["home_start"]))
+        for quote in all_quotes
+    }
+    return OddsFetchSummary(
+        requested_matchups=len(matchups),
+        fetched_matchups=len(unique_fetched_matchups),
+        skipped_cached_matchups=skipped_cached,
+        quotes_saved=len(all_quotes),
+        api_requests_made=api_requests_made,
+    )
+
+
+def backfill_historical_lines_for_matchups(
+    matchups: list[MatchupRequest],
+    *,
+    snapshot_time_utc: str = "12:00:00Z",
+    pregame_offset_minutes: int = 60,
+    force_refresh: bool = False,
+) -> OddsFetchSummary:
+    if not matchups:
+        return OddsFetchSummary(0, 0, 0, 0, 0)
+    api_key = _odds_api_key()
+    if api_key is None:
+        return OddsFetchSummary(len(matchups), 0, 0, 0, 0)
+
+    target_matchups = list(matchups)
+    skipped_cached = 0
+    if not force_refresh:
+        target_matchups, cached_matchups = filter_missing_cached_matchups(
+            target_matchups,
+            source_prefix="the_odds_api_historical",
+        )
+        skipped_cached = len(cached_matchups)
+    if not target_matchups:
+        return OddsFetchSummary(len(matchups), 0, skipped_cached, 0, 0)
+
+    grouped_matchups: dict[str, list[MatchupRequest]] = {}
+    for matchup in target_matchups:
+        day_key = pd.to_datetime(matchup.game_date).strftime("%Y-%m-%d")
+        grouped_matchups.setdefault(day_key, []).append(matchup)
+
+    all_quotes: list[dict] = []
+    api_requests_made = 0
+    for day_key, day_matchups in grouped_matchups.items():
+        game_date = pd.to_datetime(day_key)
+        historical_events = _fetch_historical_events_for_date(
+            game_date=game_date,
+            snapshot_time_utc=snapshot_time_utc,
+            api_key=api_key,
+        )
+        api_requests_made += 1
+        events = historical_events.get("data", [])
+        event_lookup = {
+            (
+                _resolve_event_team_code(str(event.get("home_team", ""))),
+                _resolve_event_team_code(str(event.get("away_team", ""))),
+            ): event
+            for event in events
+        }
+        fetched_event_props: dict[str, dict] = {}
+        for matchup in day_matchups:
+            event_key = (
+                normalize_team_code(matchup.pitcher_team) if matchup.home_start else normalize_team_code(matchup.opponent_team),
+                normalize_team_code(matchup.opponent_team) if matchup.home_start else normalize_team_code(matchup.pitcher_team),
+            )
+            event = event_lookup.get(event_key)
+            if event is None:
+                continue
+            event_id = str(event.get("id", ""))
+            snapshot_date = (
+                pd.to_datetime(event["commence_time"]) - pd.Timedelta(minutes=pregame_offset_minutes)
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if event_id not in fetched_event_props:
+                fetched_event_props[event_id] = _fetch_historical_event_props(
+                    event_id=event_id,
+                    snapshot_date=snapshot_date,
+                    api_key=api_key,
+                )
+                api_requests_made += 1
+            all_quotes.extend(
+                _extract_contextualized_quotes(matchup, event, fetched_event_props[event_id].get("data", {}))
+            )
+
+    for quote in all_quotes:
+        quote["source"] = "the_odds_api_historical"
+    if all_quotes:
+        upsert_line_quotes(all_quotes)
+    unique_fetched_matchups = {
+        line_matchup_key(quote["game_date"], quote["pitcher"], quote["opponent_team"], bool(quote["home_start"]))
+        for quote in all_quotes
+    }
+    return OddsFetchSummary(
+        requested_matchups=len(matchups),
+        fetched_matchups=len(unique_fetched_matchups),
+        skipped_cached_matchups=skipped_cached,
+        quotes_saved=len(all_quotes),
+        api_requests_made=api_requests_made,
+    )
+
+
+def infer_pitcher_team(
+    starts: pd.DataFrame,
+    pitcher: str,
+    game_date: pd.Timestamp,
+) -> str:
+    resolved_pitcher = resolve_pitcher_name(starts, pitcher)
+    history = starts[
+        (starts["player_name"] == resolved_pitcher)
+        & (pd.to_datetime(starts["game_date"]) < pd.to_datetime(game_date))
+    ].sort_values("game_date")
+    if history.empty:
+        raise ValueError(f"No prior team history found for pitcher '{resolved_pitcher}'.")
+    return str(history.iloc[-1]["pitcher_team"]).upper()
+
+
+def build_matchup_line_context(
+    *,
+    starts: pd.DataFrame,
+    pitcher: str,
+    opponent_team: str,
+    game_date: pd.Timestamp,
+    home_start: bool,
+    refresh_live: bool,
+    pitcher_team: str | None = None,
+) -> dict:
+    resolved_pitcher = resolve_pitcher_name(starts, pitcher)
+    normalized_opponent = normalize_team_code(opponent_team)
+    normalized_pitcher_team = normalize_team_code(pitcher_team or "")
+    if not normalized_pitcher_team and refresh_live:
+        normalized_pitcher_team = normalize_team_code(infer_pitcher_team(starts, resolved_pitcher, game_date))
+    if refresh_live:
+        refresh_live_lines_for_matchups(
+            [
+                MatchupRequest(
+                    game_date=pd.to_datetime(game_date),
+                    pitcher=resolved_pitcher,
+                    pitcher_team=normalized_pitcher_team,
+                    opponent_team=normalized_opponent,
+                    home_start=bool(home_start),
+                )
+            ],
+            force_refresh=False,
+        )
+
+    line_summary = find_cached_line_summary(
+        game_date=game_date,
+        pitcher=resolved_pitcher,
+        opponent_team=normalized_opponent,
+        home_start=bool(home_start),
+    )
+    actual_strikeouts = lookup_actual_strikeouts(
+        starts=starts,
+        pitcher=resolved_pitcher,
+        opponent_team=normalized_opponent,
+        game_date=game_date,
+        home_start=bool(home_start),
+    )
+    return {
+        "resolved_pitcher": resolved_pitcher,
+        "pitcher_team": normalized_pitcher_team,
+        "line_summary": line_summary,
+        "actual_strikeouts": actual_strikeouts,
+    }
+
+
+def build_line_comparison(
+    *,
+    starts: pd.DataFrame,
+    pitcher: str,
+    opponent_team: str,
+    game_date: pd.Timestamp,
+    home_start: bool,
+    predicted_strikeouts: float,
+    pitcher_team: str | None = None,
+) -> dict | None:
+    normalized_game_date = pd.to_datetime(game_date).normalize()
+    today = pd.Timestamp.today().normalize()
+    line_context = build_matchup_line_context(
+        starts=starts,
+        pitcher=pitcher,
+        opponent_team=opponent_team,
+        game_date=normalized_game_date,
+        home_start=home_start,
+        refresh_live=normalized_game_date >= today,
+        pitcher_team=pitcher_team,
+    )
+    line_summary = line_context["line_summary"]
+    if line_summary is None:
+        return unavailable_line_comparison(normalized_game_date)
+
+    return line_context_to_comparison(
+        line_context=line_context,
+        predicted_strikeouts=predicted_strikeouts,
+        game_date=normalized_game_date,
+    )
+
+
+def build_slate_line_contexts(
+    *,
+    starts: pd.DataFrame,
+    matchups: list[MatchupRequest],
+) -> dict[str, dict]:
+    if not matchups:
+        return {}
+    normalized_today = pd.Timestamp.today().normalize()
+    future_matchups = [matchup for matchup in matchups if pd.to_datetime(matchup.game_date).normalize() >= normalized_today]
+    if future_matchups:
+        refresh_live_lines_for_matchups(future_matchups, force_refresh=False)
+
+    contexts: dict[str, dict] = {}
+    for matchup in matchups:
+        line_summary = find_cached_line_summary(
+            game_date=matchup.game_date,
+            pitcher=matchup.pitcher,
+            opponent_team=matchup.opponent_team,
+            home_start=matchup.home_start,
+        )
+        actual_strikeouts = lookup_actual_strikeouts(
+            starts=starts,
+            pitcher=matchup.pitcher,
+            opponent_team=matchup.opponent_team,
+            game_date=matchup.game_date,
+            home_start=matchup.home_start,
+        )
+        contexts[line_matchup_key(matchup.game_date, matchup.pitcher, matchup.opponent_team, matchup.home_start)] = {
+            "line_summary": line_summary,
+            "actual_strikeouts": actual_strikeouts,
+        }
+    return contexts
+
+
+def unavailable_line_comparison(game_date: pd.Timestamp) -> dict:
+    normalized_game_date = pd.to_datetime(game_date).normalize()
+    is_historical = normalized_game_date < pd.Timestamp.today().normalize()
+    return {
+        "available": False,
+        "lookup_mode": ("historical_cache" if is_historical else "live_or_cache"),
+        "message": (
+            "No saved historical line was found for this matchup."
+            if is_historical
+            else "No live or cached strikeout line was available for this matchup."
+        ),
+    }
+
+
+def line_context_to_comparison(
+    *,
+    line_context: dict,
+    predicted_strikeouts: float,
+    game_date: pd.Timestamp,
+) -> dict:
+    line_summary = line_context.get("line_summary")
+    if line_summary is None:
+        return unavailable_line_comparison(game_date)
+
+    comparison = compare_prediction_to_line(
+        predicted_strikeouts=predicted_strikeouts,
+        line_summary=line_summary,
+        actual_strikeouts=line_context.get("actual_strikeouts"),
+    )
+    if comparison is None:
+        return unavailable_line_comparison(game_date)
+    comparison["available"] = True
+    comparison["lookup_mode"] = (
+        "historical_cache"
+        if pd.to_datetime(game_date).normalize() < pd.Timestamp.today().normalize()
+        else "live_or_cache"
+    )
+    return comparison
+
+
+def build_ats_metrics(
+    *,
+    evaluation_rows: pd.DataFrame,
+    predictions: pd.Series | list[float],
+    thresholds: list[float] | None = None,
+) -> dict:
+    thresholds = thresholds or ATS_EDGE_THRESHOLDS
+    cache_quotes = load_line_cache()
+    if evaluation_rows.empty:
+        return {
+            "line_coverage": 0.0,
+            "line_matched_games": 0,
+            "available_games": 0,
+            "thresholds": {},
+        }
+
+    test_frame = evaluation_rows.copy().reset_index(drop=True)
+    test_frame["prediction"] = pd.Series(predictions, index=test_frame.index, dtype=float)
+    comparisons: list[dict] = []
+    for row in test_frame.itertuples(index=False):
+        line_summary = summarize_line_quotes(
+            _quotes_for_matchup(
+                quotes=cache_quotes,
+                game_date=row.game_date,
+                pitcher=row.player_name,
+                opponent_team=row.batting_team,
+                home_start=bool(row.home_start),
+            )
+        )
+        if line_summary is None:
+            continue
+        comparison = compare_prediction_to_line(
+            predicted_strikeouts=float(row.prediction),
+            line_summary=line_summary,
+            actual_strikeouts=float(row.strikeouts),
+        )
+        if comparison is not None:
+            comparisons.append(comparison)
+
+    thresholds_payload: dict[str, dict[str, float | int | None]] = {}
+    for threshold in thresholds:
+        eligible = [
+            comparison
+            for comparison in comparisons
+            if abs(float(comparison["predicted_edge"])) >= float(threshold)
+        ]
+        wins = sum(1 for comparison in eligible if comparison["ats_outcome"] == "win")
+        losses = sum(1 for comparison in eligible if comparison["ats_outcome"] == "loss")
+        pushes = sum(1 for comparison in eligible if comparison["ats_outcome"] == "push")
+        graded = wins + losses
+        thresholds_payload[f"{float(threshold):.1f}"] = {
+            "eligible": len(eligible),
+            "wins": wins,
+            "losses": losses,
+            "pushes": pushes,
+            "win_rate": (float(wins / graded) if graded else None),
+        }
+
+    matched_games = len(comparisons)
+    available_games = int(len(test_frame))
+    return {
+        "line_coverage": float(matched_games / available_games) if available_games else 0.0,
+        "line_matched_games": matched_games,
+        "available_games": available_games,
+        "thresholds": thresholds_payload,
+    }

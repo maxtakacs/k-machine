@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = ROOT / "data"
+RAW_DATA_DIR = DATA_DIR / "raw"
+ODDS_DATA_DIR = DATA_DIR / "odds"
+DOCS_DIR = ROOT / "docs"
+MODEL_DIR = ROOT / "models"
+OUTPUT_DIR = ROOT / "outputs"
+SCRIPT_DIR = ROOT / "scripts"
+FEATURE_SPEC_DIR = ROOT / "feature_specs"
+
+STARTER_TABLE_PATH = OUTPUT_DIR / "starter_game_table.parquet"
+DEFAULT_MODEL_NAME = "baseline_hgb"
+DEFAULT_MODEL_PATH = MODEL_DIR / f"{DEFAULT_MODEL_NAME}.joblib"
+DEFAULT_MODEL_METADATA_PATH = MODEL_DIR / f"{DEFAULT_MODEL_NAME}.metadata.json"
+CORPUS_METADATA_PATH = OUTPUT_DIR / "corpus_metadata.json"
+ODDS_LINE_CACHE_PATH = ODDS_DATA_DIR / "pitcher_strikeout_lines.json"
+CORPUS_START_DATE = "2023-01-01"
+DEFAULT_TRAINING_WINDOW = "all_available"
+DEFAULT_MODEL_TYPE = "hist_gradient_boosting_poisson"
+ATS_EDGE_THRESHOLDS = [0.0, 1.0, 2.0, 3.0]
+
+BASELINE_FEATURES = [
+    "home_start",
+    "month",
+    "days_rest",
+    "pitcher_start_number",
+    "prev_start_strikeouts",
+    "pitcher_strikeouts_last_3",
+    "pitcher_strikeouts_last_5",
+    "pitcher_k_rate_last_5",
+    "pitcher_k_minus_bb_rate_last_5",
+    "pitcher_pas_last_5",
+    "pitcher_pitches_last_5",
+    "pitcher_whiff_rate_last_5",
+    "pitcher_csw_rate_last_5",
+    "pitcher_zone_rate_last_5",
+    "pitcher_first_pitch_strike_rate_last_5",
+    "pitcher_avg_release_speed_last_5",
+    "pitcher_avg_spin_rate_last_5",
+    "pitcher_ff_share_last_5",
+    "pitcher_sl_share_last_5",
+    "pitcher_ch_share_last_5",
+    "opp_strikeouts_vs_hand_last_5",
+    "opp_k_rate_vs_hand_last_5",
+    "opp_whiff_rate_vs_hand_last_5",
+    "opp_csw_rate_vs_hand_last_5",
+    "opp_first_pitch_strike_rate_vs_hand_last_5",
+    "opp_pas_vs_hand_last_5",
+    "opp_strikeouts_last_5",
+    "opp_k_rate_last_5",
+    "opp_whiff_rate_last_5",
+    "opp_csw_rate_last_5",
+    "pitcher_vs_opp_starts_last_365d",
+    "pitcher_vs_opp_starts_last_730d",
+    "pitcher_vs_opp_avg_strikeouts_last_365d",
+    "pitcher_vs_opp_avg_strikeouts_last_730d",
+    "pitcher_vs_opp_avg_k_rate_last_365d",
+    "pitcher_vs_opp_avg_k_rate_last_730d",
+    "pitcher_vs_opp_prev_strikeouts",
+    "pitcher_vs_opp_days_since_last",
+]
+
+BASELINE_TARGET = "strikeouts"
+
+SOURCE_DATE_RANGE = {
+    "pilot_start": "2024-03-28",
+    "pilot_end": "2024-09-30",
+}
+
+TRAINING_WINDOW_PRESETS = {
+    "all_available": {
+        "label": "All available",
+        "description": "Use the full regular-season corpus up to the cutoff date.",
+    },
+    "this_season": {
+        "label": "This season",
+        "description": "Use starts from the cutoff year only.",
+    },
+    "last_2_months": {
+        "label": "Last 2 months",
+        "description": "Use starts from roughly the last two months before the cutoff.",
+    },
+    "last_6_months": {
+        "label": "Last 6 months",
+        "description": "Use starts from roughly the last six months before the cutoff.",
+    },
+    "last_1_year": {
+        "label": "Last 1 year",
+        "description": "Use starts from the last 365 days before the cutoff.",
+    },
+    "last_2_years": {
+        "label": "Last 2 years",
+        "description": "Use starts from the last 730 days before the cutoff.",
+    },
+}
+
+MODEL_CATALOG = {
+    "hist_gradient_boosting_poisson": {
+        "label": "HistGB Poisson",
+        "description": "Gradient-boosted trees with Poisson loss for count predictions.",
+        "artifact_name": "baseline_hgb",
+    },
+    "extra_trees": {
+        "label": "Extra Trees",
+        "description": "Randomized tree ensemble that is often strong on noisy tabular data.",
+        "artifact_name": "extra_trees",
+    },
+    "random_forest": {
+        "label": "Random Forest",
+        "description": "Bagged tree ensemble that captures nonlinear interactions robustly.",
+        "artifact_name": "random_forest",
+    },
+}
+
+MLB_TEAM_ALIASES = {
+    "ATH": ["Athletics", "Oakland Athletics"],
+    "ATL": ["Atlanta Braves", "Braves"],
+    "AZ": ["Arizona Diamondbacks", "Diamondbacks"],
+    "BAL": ["Baltimore Orioles", "Orioles"],
+    "BOS": ["Boston Red Sox", "Red Sox"],
+    "CHC": ["Chicago Cubs", "Cubs"],
+    "CIN": ["Cincinnati Reds", "Reds"],
+    "CLE": ["Cleveland Guardians", "Guardians", "Cleveland Indians"],
+    "COL": ["Colorado Rockies", "Rockies"],
+    "CWS": ["Chicago White Sox", "White Sox"],
+    "DET": ["Detroit Tigers", "Tigers"],
+    "HOU": ["Houston Astros", "Astros"],
+    "KC": ["Kansas City Royals", "Royals"],
+    "LAA": ["Los Angeles Angels", "Angels"],
+    "LAD": ["Los Angeles Dodgers", "Dodgers"],
+    "MIA": ["Miami Marlins", "Marlins", "Florida Marlins"],
+    "MIL": ["Milwaukee Brewers", "Brewers"],
+    "MIN": ["Minnesota Twins", "Twins"],
+    "NYM": ["New York Mets", "Mets"],
+    "NYY": ["New York Yankees", "Yankees"],
+    "PHI": ["Philadelphia Phillies", "Phillies"],
+    "PIT": ["Pittsburgh Pirates", "Pirates"],
+    "SD": ["San Diego Padres", "Padres"],
+    "SEA": ["Seattle Mariners", "Mariners"],
+    "SF": ["San Francisco Giants", "Giants"],
+    "STL": ["St. Louis Cardinals", "St Louis Cardinals", "Cardinals"],
+    "TB": ["Tampa Bay Rays", "Rays", "Tampa Bay Devil Rays"],
+    "TEX": ["Texas Rangers", "Rangers"],
+    "TOR": ["Toronto Blue Jays", "Blue Jays"],
+    "WSH": ["Washington Nationals", "Nationals"],
+}
+
+
+def model_artifact_paths(model_type: str) -> tuple[Path, Path]:
+    model_meta = MODEL_CATALOG.get(model_type)
+    if model_meta is None:
+        raise ValueError(f"Unknown model type '{model_type}'.")
+    artifact_name = str(model_meta["artifact_name"])
+    return (
+        MODEL_DIR / f"{artifact_name}.joblib",
+        MODEL_DIR / f"{artifact_name}.metadata.json",
+    )
+
+FEATURE_CATALOG = {
+    "Game Context": [
+        ("home_start", "Pitcher is scheduled at home."),
+        ("month", "Calendar month of the game date."),
+        ("days_rest", "Days since the pitcher's previous start."),
+        ("pitcher_start_number", "Season start count for the pitcher."),
+        ("prev_start_strikeouts", "Strikeouts in the pitcher's previous start."),
+    ],
+    "Pitcher Recent Form": [
+        ("pitcher_strikeouts_last_3", "Average strikeouts across the last 3 starts."),
+        ("pitcher_strikeouts_last_5", "Average strikeouts across the last 5 starts."),
+        ("pitcher_k_rate_last_5", "Average strikeout rate across the last 5 starts."),
+        ("pitcher_k_minus_bb_rate_last_5", "Average K-BB rate across the last 5 starts."),
+        ("pitcher_pas_last_5", "Average batters faced across the last 5 starts."),
+        ("pitcher_pitches_last_5", "Average pitches thrown across the last 5 starts."),
+        ("pitcher_strikeouts_last_10", "Average strikeouts across the last 10 starts."),
+        ("pitcher_k_rate_last_10", "Average strikeout rate across the last 10 starts."),
+        ("pitcher_pas_last_10", "Average batters faced across the last 10 starts."),
+    ],
+    "Pitcher Skill": [
+        ("pitcher_whiff_rate_last_5", "Average whiff rate across the last 5 starts."),
+        ("pitcher_csw_rate_last_5", "Average CSW rate across the last 5 starts."),
+        ("pitcher_zone_rate_last_5", "Average zone rate across the last 5 starts."),
+        (
+            "pitcher_first_pitch_strike_rate_last_5",
+            "Average first-pitch strike rate across the last 5 starts.",
+        ),
+        (
+            "pitcher_avg_release_speed_last_5",
+            "Average release velocity across the last 5 starts.",
+        ),
+        ("pitcher_avg_spin_rate_last_5", "Average spin rate across the last 5 starts."),
+        ("pitcher_max_release_speed_last_5", "Average max velocity across the last 5 starts."),
+        (
+            "pitcher_lefty_batter_share_last_5",
+            "Average left-handed batter share across the last 5 starts.",
+        ),
+    ],
+    "Pitch Mix": [
+        ("pitcher_ff_share_last_5", "Average four-seam usage share across the last 5 starts."),
+        ("pitcher_si_share_last_5", "Average sinker usage share across the last 5 starts."),
+        ("pitcher_fc_share_last_5", "Average cutter usage share across the last 5 starts."),
+        ("pitcher_sl_share_last_5", "Average slider usage share across the last 5 starts."),
+        ("pitcher_cu_share_last_5", "Average curveball usage share across the last 5 starts."),
+        ("pitcher_ch_share_last_5", "Average changeup-family usage share across the last 5 starts."),
+    ],
+    "Opponent Trends": [
+        ("opp_strikeouts_last_5", "Average strikeouts by the opponent over the last 5 games."),
+        ("opp_k_rate_last_5", "Opponent strikeout rate over the last 5 games."),
+        ("opp_whiff_rate_last_5", "Opponent whiff rate over the last 5 games."),
+        ("opp_csw_rate_last_5", "Opponent CSW rate over the last 5 games."),
+        (
+            "opp_first_pitch_strike_rate_last_5",
+            "Opponent first-pitch strike rate over the last 5 games.",
+        ),
+        ("opp_pas_last_5", "Opponent average plate appearances over the last 5 games."),
+        (
+            "opp_pitcher_k_rate_last_5",
+            "Average starter strikeout rate produced by the opponent over the last 5 games.",
+        ),
+        (
+            "opp_strikeouts_vs_hand_last_5",
+            "Opponent strikeouts over the last 5 games against the same pitcher handedness.",
+        ),
+        (
+            "opp_k_rate_vs_hand_last_5",
+            "Opponent strikeout rate over the last 5 games against the same pitcher handedness.",
+        ),
+        (
+            "opp_whiff_rate_vs_hand_last_5",
+            "Opponent whiff rate over the last 5 games against the same pitcher handedness.",
+        ),
+        (
+            "opp_csw_rate_vs_hand_last_5",
+            "Opponent CSW rate over the last 5 games against the same pitcher handedness.",
+        ),
+        (
+            "opp_first_pitch_strike_rate_vs_hand_last_5",
+            "Opponent first-pitch strike rate over the last 5 games against the same pitcher handedness.",
+        ),
+        ("opp_pas_vs_hand_last_5", "Opponent plate appearances over the last 5 games vs hand."),
+        (
+            "opp_pitcher_k_rate_vs_hand_last_5",
+            "Average starter strikeout rate produced by the opponent over the last 5 same-hand games.",
+        ),
+        ("opp_strikeouts_last_10", "Average strikeouts by the opponent over the last 10 games."),
+        ("opp_k_rate_last_10", "Opponent strikeout rate over the last 10 games."),
+        (
+            "opp_strikeouts_vs_hand_last_10",
+            "Opponent strikeouts over the last 10 same-hand games.",
+        ),
+        (
+            "opp_k_rate_vs_hand_last_10",
+            "Opponent strikeout rate over the last 10 same-hand games.",
+        ),
+    ],
+    "Matchup History": [
+        (
+            "pitcher_vs_opp_starts_last_365d",
+            "Starts by this pitcher against this opponent in the last 365 days.",
+        ),
+        (
+            "pitcher_vs_opp_starts_last_730d",
+            "Starts by this pitcher against this opponent in the last 730 days.",
+        ),
+        (
+            "pitcher_vs_opp_avg_strikeouts_last_365d",
+            "Average strikeouts by this pitcher against this opponent in the last 365 days.",
+        ),
+        (
+            "pitcher_vs_opp_avg_strikeouts_last_730d",
+            "Average strikeouts by this pitcher against this opponent in the last 730 days.",
+        ),
+        (
+            "pitcher_vs_opp_avg_k_rate_last_365d",
+            "Average strikeout rate by this pitcher against this opponent in the last 365 days.",
+        ),
+        (
+            "pitcher_vs_opp_avg_k_rate_last_730d",
+            "Average strikeout rate by this pitcher against this opponent in the last 730 days.",
+        ),
+        ("pitcher_vs_opp_prev_strikeouts", "Most recent strikeout total against this opponent."),
+        ("pitcher_vs_opp_days_since_last", "Days since the pitcher last faced this opponent."),
+    ],
+}

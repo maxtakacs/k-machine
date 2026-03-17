@@ -1,0 +1,45 @@
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local virtualenv
+.venv/
+
+# Local tool caches
+.pybaseball/
+.mplconfig/
+
+# Secrets / local env
+.env
+.env.*
+!.env.example
+
+# Generated data caches
+data/raw/
+data/odds/
+
+# Generated model artifacts
+models/*.joblib
+models/*.metadata.json
+
+# Generated outputs and reports
+outputs/
+
+# Local feature tuner state / experiment specs
+feature_specs/*.json
+
+# Temporary files
+*.log
+*.tmp
+tmp/

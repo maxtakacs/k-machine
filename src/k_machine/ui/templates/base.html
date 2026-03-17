@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}K-Machine{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  </head>
+  <body>
+    <header class="topbar-shell">
+      <nav class="topbar">
+        <a class="brandmark" href="{{ url_for('index') }}">K-Machine</a>
+        <div class="nav-links">
+          <a class="{% if active_page == 'home' %}active{% endif %}" href="{{ url_for('index') }}">Workbench</a>
+          <a class="{% if active_page == 'tuner' %}active{% endif %}" href="{{ url_for('feature_tuner_page') }}">Feature Tuner</a>
+        </div>
+      </nav>
+    </header>
+    {% block body %}{% endblock %}
+    <script src="{{ url_for('static', filename='nav.js') }}"></script>
+    <script src="{{ url_for('static', filename='sync-banner.js') }}"></script>
+  </body>
+</html>
