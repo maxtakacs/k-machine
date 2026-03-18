@@ -1,0 +1,379 @@
+{% extends "base.html" %}
+
+{% block title %}K-Machine Slate{% endblock %}
+
+{% block body %}
+<main class="page-shell single-column">
+  <section class="hero-panel workbench-hero">
+    <div class="hero-grid">
+      <div class="hero-copy-block">
+        <p class="eyebrow">Daily Slate</p>
+        <h1>Load Today's Pitching Matchups.</h1>
+        <p class="hero-copy">
+          This page auto-loads the current day's MLB slate, or the next eligible regular-season or
+          postseason slate within 30 days. Review the probable starters first, then run the
+          projections when you want the full model output.
+        </p>
+      </div>
+      <div class="meta-strip hero-meta">
+        <div>
+          <span class="meta-label">Requested start</span>
+          <strong>{{ (slate_preview.requested_date if slate_preview else today)|human_date }}</strong>
+        </div>
+        <div>
+          <span class="meta-label">Latest local data</span>
+          <strong>{{ source_max_date|human_date }}</strong>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="app-panel">
+    {% if sync_message %}
+    <section class="sync-banner sync-banner-current" data-banner data-sync-banner="auto-refresh">
+      <div class="sync-banner-copy">
+        <strong>Auto refresh</strong>
+        <p data-sync-banner-text>Selected model set is up to date.</p>
+      </div>
+      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-banner-close>
+        <span aria-hidden="true">&times;</span>
+      </button>
+    </section>
+    {% endif %}
+
+    <div class="panel-block no-divider">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Today's Matchups</p>
+          <h2>Browse The Current Slate.</h2>
+        </div>
+        <p class="block-copy">
+          Use the arrows to move one day at a time. This matchup browser is separate from the
+          custom prediction runner below.
+        </p>
+      </div>
+
+      {% if slate_preview %}
+      <section class="result-card slate-result">
+        <div class="result-header">
+          <div>
+            <p class="result-label">Today's Matchups:</p>
+            <div class="date-navigator">
+              <form method="get" action="{{ url_for('slate_page') }}" class="date-nav-form" data-slate-nav-form>
+                <input type="hidden" name="preview_date" value="{{ slate_preview.previous_date }}">
+                <input type="hidden" name="exact_preview" value="1">
+                <input type="hidden" name="game_date" value="{{ slate_form.game_date }}">
+                {% for spec_name in slate_form.selected_spec_names %}
+                <input type="hidden" name="slate_spec_names" value="{{ spec_name }}">
+                {% endfor %}
+                {% if slate_form.compare_to_line %}
+                <input type="hidden" name="slate_compare_to_line" value="1">
+                {% endif %}
+                <button class="date-nav-button" type="submit" aria-label="View previous day">&larr;</button>
+              </form>
+              <h2>{{ slate_preview.display_date|human_date if slate_preview.display_date else "No upcoming games" }}</h2>
+              <form method="get" action="{{ url_for('slate_page') }}" class="date-nav-form" data-slate-nav-form>
+                <input type="hidden" name="preview_date" value="{{ slate_preview.next_date }}">
+                <input type="hidden" name="exact_preview" value="1">
+                <input type="hidden" name="game_date" value="{{ slate_form.game_date }}">
+                {% for spec_name in slate_form.selected_spec_names %}
+                <input type="hidden" name="slate_spec_names" value="{{ spec_name }}">
+                {% endfor %}
+                {% if slate_form.compare_to_line %}
+                <input type="hidden" name="slate_compare_to_line" value="1">
+                {% endif %}
+                <button class="date-nav-button" type="submit" aria-label="View next day">&rarr;</button>
+              </form>
+            </div>
+          </div>
+          <div class="result-meta">
+            <p><span>Requested</span>{{ slate_preview.requested_date|human_date }}</p>
+            {% if slate_preview.has_games %}
+            <p><span>Games</span>{{ slate_preview.game_count }}</p>
+            {% elif slate_preview.search_upcoming %}
+            <p><span>Searched Through</span>{{ slate_preview.search_end_date|human_date }}</p>
+            {% else %}
+            <p><span>Games</span>0</p>
+            {% endif %}
+          </div>
+        </div>
+
+        {% if slate_preview_show_banner %}
+        {% set preview_banner_class = "sync-banner-warning" if slate_preview.used_fallback_date else ("sync-banner-error" if not slate_preview.has_games else "sync-banner-current") %}
+        {% set preview_banner_label = "Slate warning" if slate_preview.used_fallback_date else ("Slate unavailable" if not slate_preview.has_games else "Slate updated") %}
+        <section class="sync-banner {{ preview_banner_class }} compact-banner" data-banner>
+          <div class="sync-banner-copy">
+            <strong>{{ preview_banner_label }}</strong>
+            <p>{{ slate_preview.status_message }}</p>
+          </div>
+          <button class="sync-banner-close" type="button" aria-label="Close slate status notice" data-banner-close>
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </section>
+        {% endif %}
+
+        {% if slate_preview.has_games %}
+        <div class="matchup-grid">
+          {% for matchup in slate_preview.matchups %}
+          <article class="matchup-card">
+            <div class="matchup-card-header">
+              <span class="team-abbrev" style="--team-color: {{ team_colors.get(matchup.away_team, '#122027') }}">{{ matchup.away_team }}</span>
+              <span class="matchup-divider">@</span>
+              <span class="team-abbrev" style="--team-color: {{ team_colors.get(matchup.home_team, '#122027') }}">{{ matchup.home_team }}</span>
+              <span class="matchup-status">{{ matchup.status }}</span>
+            </div>
+
+            <div class="pitcher-showdown">
+              <div class="pitcher-panel">
+                <div class="pitcher-bio">
+                  {% if matchup.away_pitcher.headshot_url %}
+                  <img class="pitcher-headshot" src="{{ matchup.away_pitcher.headshot_url }}" alt="{{ matchup.away_pitcher.name }}" loading="lazy">
+                  {% else %}
+                  <div class="pitcher-headshot placeholder-headshot">{{ matchup.away_pitcher.name[:1] }}</div>
+                  {% endif %}
+                  <div>
+                    <div class="pitcher-name">{{ matchup.away_pitcher.name }}</div>
+                    <div class="pitcher-team-meta">
+                      <span class="team-abbrev" style="--team-color: {{ team_colors.get(matchup.away_team, '#122027') }}">{{ matchup.away_team }}</span>
+                      {% if matchup.away_pitcher.season %}
+                      <span>{{ matchup.away_pitcher.season }} season</span>
+                      {% endif %}
+                    </div>
+                  </div>
+                </div>
+                <div class="pitcher-stats">
+                  <span><strong>ERA</strong>{{ matchup.away_pitcher.era or "--" }}</span>
+                  <span><strong>K/9</strong>{{ matchup.away_pitcher.k_per_9 or "--" }}</span>
+                  <span><strong>WHIP</strong>{{ matchup.away_pitcher.whip or "--" }}</span>
+                </div>
+              </div>
+
+              <div class="pitcher-panel">
+                <div class="pitcher-bio">
+                  {% if matchup.home_pitcher.headshot_url %}
+                  <img class="pitcher-headshot" src="{{ matchup.home_pitcher.headshot_url }}" alt="{{ matchup.home_pitcher.name }}" loading="lazy">
+                  {% else %}
+                  <div class="pitcher-headshot placeholder-headshot">{{ matchup.home_pitcher.name[:1] }}</div>
+                  {% endif %}
+                  <div>
+                    <div class="pitcher-name">{{ matchup.home_pitcher.name }}</div>
+                    <div class="pitcher-team-meta">
+                      <span class="team-abbrev" style="--team-color: {{ team_colors.get(matchup.home_team, '#122027') }}">{{ matchup.home_team }}</span>
+                      {% if matchup.home_pitcher.season %}
+                      <span>{{ matchup.home_pitcher.season }} season</span>
+                      {% endif %}
+                    </div>
+                  </div>
+                </div>
+                <div class="pitcher-stats">
+                  <span><strong>ERA</strong>{{ matchup.home_pitcher.era or "--" }}</span>
+                  <span><strong>K/9</strong>{{ matchup.home_pitcher.k_per_9 or "--" }}</span>
+                  <span><strong>WHIP</strong>{{ matchup.home_pitcher.whip or "--" }}</span>
+                </div>
+              </div>
+            </div>
+          </article>
+          {% endfor %}
+        </div>
+        <form class="matchup-actions" method="post" action="{{ url_for('slate') }}">
+          <input type="hidden" name="slate_action" value="preview_analyze">
+          <input type="hidden" name="preview_date" value="{{ slate_preview.display_date }}">
+          <input type="hidden" name="preview_exact" value="{{ 1 if slate_preview_exact else 0 }}">
+          <input type="hidden" name="analysis_game_date" value="{{ slate_preview.display_date }}">
+          <input type="hidden" name="game_date" value="{{ slate_form.game_date }}">
+          {% for spec_name in slate_form.selected_spec_names %}
+          <input type="hidden" name="slate_spec_names" value="{{ spec_name }}">
+          {% endfor %}
+          {% if slate_form.compare_to_line %}
+          <input type="hidden" name="slate_compare_to_line" value="on">
+          {% endif %}
+          <button type="submit">Run Predictions For This Slate</button>
+        </form>
+        {% endif %}
+      </section>
+      {% endif %}
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Custom Prediction</p>
+          <h2>Run A Slate Prediction.</h2>
+        </div>
+        <p class="block-copy">
+          Pick any date from the calendar, choose the saved specs to run, and project that slate
+          without changing the matchup browser above.
+        </p>
+      </div>
+
+      <form id="slate-custom-form" class="slate-form slate-custom-form" method="post" action="{{ url_for('slate') }}">
+        <input type="hidden" name="slate_action" value="custom">
+        <input type="hidden" name="preview_date" value="{{ slate_preview.display_date if slate_preview else today }}">
+        <input type="hidden" name="preview_exact" value="{{ 1 if slate_preview_exact else 0 }}">
+        <label class="calendar-field">
+          <span>Slate date</span>
+          <input type="date" name="game_date" value="{{ slate_form.game_date }}">
+        </label>
+        <fieldset class="checkbox-group spec-checkbox-group">
+          <legend>Saved Specs</legend>
+          {% for spec in saved_specs %}
+          <label class="checkbox-row inline-checkbox">
+            <input type="checkbox" name="slate_spec_names" value="{{ spec.name }}" {% if spec.name in slate_form.selected_spec_names %}checked{% endif %}>
+            <span>
+              {{ spec.name }}
+              <small>{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type }} · {{ spec.feature_count }} features{% if spec.is_active %} · active{% endif %}</small>
+            </span>
+          </label>
+          {% endfor %}
+        </fieldset>
+        <label class="checkbox-row">
+          <input type="checkbox" name="slate_compare_to_line" {% if slate_form.compare_to_line %}checked{% endif %}>
+          <span>Compare to strikeout lines</span>
+        </label>
+        <button type="submit">Run Custom Slate Predictions</button>
+      </form>
+
+      {% if error %}
+      <section class="message error">
+        <strong>Slate error</strong>
+        <p>{{ error }}</p>
+      </section>
+      {% endif %}
+
+      {% if slate_warning %}
+      <section class="message warning">
+        <strong>Slate warning</strong>
+        <p>{{ slate_warning }}</p>
+      </section>
+      {% endif %}
+    </div>
+
+    {% if slate_result %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Projections</p>
+          <h2>Predictions:</h2>
+        </div>
+        {% if slate_result and slate_result.has_games %}
+        <p class="block-copy">
+          {{ slate_result.selected_date|human_date }} slate using a {{ slate_result.cutoff_date|human_date }} cutoff.
+        </p>
+        {% endif %}
+      </div>
+
+      <section class="result-card slate-result">
+        {% set result_banner_class = "sync-banner-warning" if slate_result.used_fallback_date else ("sync-banner-error" if not slate_result.has_games else "sync-banner-current") %}
+        {% set result_banner_label = "Slate warning" if slate_result.used_fallback_date else ("Slate unavailable" if not slate_result.has_games else "Slate updated") %}
+        <section class="sync-banner {{ result_banner_class }} compact-banner" data-banner>
+          <div class="sync-banner-copy">
+            <strong>{{ result_banner_label }}</strong>
+            <p>{{ slate_result.status_message }}</p>
+          </div>
+          <button class="sync-banner-close" type="button" aria-label="Close projection status notice" data-banner-close>
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </section>
+
+        {% if slate_result.has_games %}
+        <div class="table-shell">
+          <table class="slate-table">
+            <thead>
+              <tr>
+                <th>Pitcher</th>
+                <th>Opponent</th>
+                <th>Location</th>
+                {% if slate_result.compare_to_line %}
+                <th>Line</th>
+                {% endif %}
+                {% for spec_name in slate_result.selected_spec_names %}
+                {% set spec = saved_spec_lookup.get(spec_name, {}) %}
+                <th>
+                  {{ spec_name }}
+                  <div class="table-subtext">{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type or "Unknown model" }}</div>
+                </th>
+                {% endfor %}
+                {% if slate_result.compare_to_line %}
+                <th>Actual</th>
+                {% endif %}
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in slate_result.rows %}
+              <tr>
+                <td>
+                  <div class="table-player">
+                    {% if row.pitcher_profile.headshot_url %}
+                    <img class="table-player-headshot" src="{{ row.pitcher_profile.headshot_url }}" alt="{{ row.pitcher }}" loading="lazy">
+                    {% else %}
+                    <div class="table-player-headshot placeholder-headshot">{{ row.pitcher[:1] }}</div>
+                    {% endif %}
+                    <span>{{ row.pitcher }}</span>
+                  </div>
+                </td>
+                <td><span class="team-abbrev" style="--team-color: {{ team_colors.get(row.opponent_team, '#122027') }}">{{ row.opponent_team }}</span></td>
+                <td>{{ "Home" if row.home_start else "Away" }}</td>
+                {% if slate_result.compare_to_line %}
+                {% set first_spec = slate_result.selected_spec_names[0] %}
+                {% set first_line = row.line_comparisons[first_spec] %}
+                <td>
+                  {% if first_line and first_line.available %}
+                  {{ "%.2f"|format(first_line.line) }}
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                {% endif %}
+                {% for spec_name in slate_result.selected_spec_names %}
+                <td>
+                  {% if row.projections[spec_name] is not none %}
+                  <div>{{ "%.2f"|format(row.projections[spec_name]) }}</div>
+                  {% if slate_result.compare_to_line %}
+                  {% set line_info = row.line_comparisons[spec_name] %}
+                  <div class="table-subtext">
+                    {% if line_info and line_info.available %}
+                    {{ line_info.predicted_side|upper }} {{ "%+.2f"|format(line_info.predicted_edge) }}
+                    {% else %}
+                    No line
+                    {% endif %}
+                  </div>
+                  {% endif %}
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                {% endfor %}
+                {% if slate_result.compare_to_line %}
+                <td>
+                  {% if first_line and first_line.available and first_line.actual_strikeouts is not none %}
+                  <div>{{ "%.0f"|format(first_line.actual_strikeouts) }}</div>
+                  <div class="table-subtext">{{ first_line.actual_side|upper if first_line.actual_side else "N/A" }}</div>
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                {% endif %}
+                <td>
+                  {% if row.details is string %}
+                  {{ row.details }}
+                  {% elif row.details %}
+                  Recent K: {{ "%.2f"|format(row.details.pitcher_recent_k or 0) }},
+                  Opp K rate: {{ "%.3f"|format(row.details.opp_recent_k_rate or 0) }},
+                  Vs opp K: {{ "%.2f"|format(row.details.pitcher_vs_opp_recent_k or 0) }}
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </section>
+    </div>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

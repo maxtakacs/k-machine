@@ -68,6 +68,8 @@ def save_trained_model(
     selected_features: list[str],
     training_window: str = DEFAULT_TRAINING_WINDOW,
     model_type: str = DEFAULT_MODEL_TYPE,
+    spec_name: str | None = None,
+    model_params: dict[str, object] | None = None,
     metrics: dict[str, float | str],
     model_path: Path,
     metadata_path: Path,
@@ -78,7 +80,9 @@ def save_trained_model(
     joblib.dump(model, model_path)
     metadata = {
         "model_name": model_path.stem,
+        "spec_name": spec_name,
         "model_type": model_type,
+        "model_params": model_params or {},
         "target": BASELINE_TARGET,
         "features": selected_features,
         "training_window": training_window,
@@ -92,59 +96,80 @@ def available_model_types() -> list[str]:
         "hist_gradient_boosting_poisson",
         "extra_trees",
         "random_forest",
+        "poisson_glm",
     ]
 
 
-def build_model(model_type: str) -> tuple[object, str | None]:
+def build_model(model_type: str, overrides: dict[str, object] | None = None) -> tuple[object, str | None]:
+    overrides = overrides or {}
     if model_type == "hist_gradient_boosting_poisson":
+        params = {
+            "loss": "poisson",
+            "learning_rate": 0.05,
+            "max_depth": 5,
+            "max_iter": 300,
+            "min_samples_leaf": 20,
+            "l2_regularization": 0.0,
+            "random_state": 42,
+        }
+        params.update(overrides)
         return (
-            HistGradientBoostingRegressor(
-                loss="poisson",
-                learning_rate=0.05,
-                max_depth=5,
-                max_iter=300,
-                min_samples_leaf=20,
-                random_state=42,
-            ),
+            HistGradientBoostingRegressor(**params),
             None,
         )
     if model_type == "extra_trees":
+        params = {
+            "n_estimators": 500,
+            "min_samples_leaf": 4,
+            "min_samples_split": 2,
+            "max_depth": None,
+            "max_features": "sqrt",
+            "random_state": 42,
+            "n_jobs": -1,
+        }
+        params.update(overrides)
         return (
             Pipeline(
                 steps=[
                     ("imputer", SimpleImputer(strategy="median")),
                     (
                         "model",
-                        ExtraTreesRegressor(
-                            n_estimators=500,
-                            min_samples_leaf=4,
-                            random_state=42,
-                            n_jobs=-1,
-                        ),
+                        ExtraTreesRegressor(**params),
                     ),
                 ]
             ),
             "model__sample_weight",
         )
     if model_type == "random_forest":
+        params = {
+            "n_estimators": 500,
+            "min_samples_leaf": 4,
+            "min_samples_split": 2,
+            "max_depth": None,
+            "max_features": "sqrt",
+            "random_state": 42,
+            "n_jobs": -1,
+        }
+        params.update(overrides)
         return (
             Pipeline(
                 steps=[
                     ("imputer", SimpleImputer(strategy="median")),
                     (
                         "model",
-                        RandomForestRegressor(
-                            n_estimators=500,
-                            min_samples_leaf=4,
-                            random_state=42,
-                            n_jobs=-1,
-                        ),
+                        RandomForestRegressor(**params),
                     ),
                 ]
             ),
             "model__sample_weight",
         )
     if model_type == "poisson_glm":
+        params = {
+            "alpha": 0.5,
+            "max_iter": 2000,
+            "tol": 1e-4,
+        }
+        params.update(overrides)
         return (
             Pipeline(
                 steps=[
@@ -152,10 +177,7 @@ def build_model(model_type: str) -> tuple[object, str | None]:
                     ("scaler", StandardScaler()),
                     (
                         "model",
-                        PoissonRegressor(
-                            alpha=0.5,
-                            max_iter=2000,
-                        ),
+                        PoissonRegressor(**params),
                     ),
                 ]
             ),
@@ -192,6 +214,7 @@ def train_feature_model(
     decay_constant_days: float = 90.0,
     training_window: str = DEFAULT_TRAINING_WINDOW,
     model_type: str = DEFAULT_MODEL_TYPE,
+    model_params: dict[str, object] | None = None,
     test_fraction: float = 0.2,
 ) -> tuple[object, dict[str, float | str]]:
     frame = augment_baseline_features(starts)
@@ -224,7 +247,7 @@ def train_feature_model(
         decay_constant_days=decay_constant_days,
     )
 
-    model, sample_weight_key = build_model(model_type)
+    model, sample_weight_key = build_model(model_type, overrides=model_params)
     fit_kwargs = {sample_weight_key: train_weights} if sample_weight_key else {"sample_weight": train_weights}
     model.fit(x_train, y_train, **fit_kwargs)
 
@@ -238,6 +261,7 @@ def train_feature_model(
     )
     metrics = {
         "model_type": model_type,
+        "model_params": (model_params or {}),
         "training_cutoff": training_cutoff.strftime("%Y-%m-%d"),
         "training_window": training_window,
         "training_start_date": (

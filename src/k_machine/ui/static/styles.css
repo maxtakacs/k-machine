@@ -9,6 +9,7 @@
   --accent-2: #c95f38;
   --line: rgba(18, 32, 39, 0.12);
   --shadow: 0 20px 50px rgba(18, 32, 39, 0.12);
+  --select-caret-url: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M5 7.5L10 12.5L15 7.5' stroke='%23536068' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 * {
@@ -280,6 +281,50 @@ body {
   background: var(--card-strong);
 }
 
+.predict-form input,
+.predict-form select,
+.slate-form input,
+.slate-form select,
+.tuner-toolbar input,
+.tuner-toolbar select,
+.load-form select,
+.spec-action-form input[type="text"] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 8px 20px rgba(18, 32, 39, 0.04);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.predict-form input:focus,
+.predict-form select:focus,
+.slate-form input:focus,
+.slate-form select:focus,
+.tuner-toolbar input:focus,
+.tuner-toolbar select:focus,
+.load-form select:focus,
+.spec-action-form input[type="text"]:focus {
+  outline: none;
+  border-color: rgba(15, 106, 115, 0.42);
+  box-shadow:
+    0 0 0 4px rgba(15, 106, 115, 0.12),
+    0 12px 28px rgba(18, 32, 39, 0.08);
+}
+
+.predict-form select,
+.slate-form select,
+.tuner-toolbar select,
+.load-form select {
+  appearance: none;
+  background-image: var(--select-caret-url);
+  background-position: right 14px center;
+  background-repeat: no-repeat;
+  background-size: 18px;
+  padding-right: 44px;
+}
+
 .checkbox-row {
   flex-direction: row !important;
   align-items: center;
@@ -305,6 +350,22 @@ body {
   grid-column: 1 / -1;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: start;
+}
+
+.spec-checkbox-group .checkbox-row {
+  align-items: flex-start;
+}
+
+.spec-checkbox-group .checkbox-row span {
+  display: grid;
+  gap: 4px;
+}
+
+.spec-checkbox-group .checkbox-row small {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .checkbox-group legend {
@@ -357,13 +418,15 @@ body {
 }
 
 .slate-form input,
+.slate-form select,
 .slate-form button {
   border-radius: 16px;
   border: 1px solid var(--line);
   font: inherit;
 }
 
-.slate-form input {
+.slate-form input,
+.slate-form select {
   padding: 14px 16px;
   background: var(--card-strong);
 }
@@ -374,6 +437,36 @@ body {
   color: #fff8f0;
   font-weight: 700;
   cursor: pointer;
+}
+
+.slate-custom-form {
+  display: grid;
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.slate-custom-form .checkbox-group,
+.slate-custom-form > .checkbox-row,
+.slate-custom-form > button {
+  grid-column: 1 / -1;
+}
+
+.calendar-field {
+  max-width: 320px;
+}
+
+.calendar-field input[type="date"] {
+  min-height: 56px;
+  background:
+    radial-gradient(circle at top right, rgba(201, 95, 56, 0.12), transparent 44%),
+    linear-gradient(180deg, rgba(255, 252, 246, 0.98), rgba(245, 237, 221, 0.98));
+  color: var(--ink);
+}
+
+.calendar-field input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.8;
 }
 
 .tuner-form,
@@ -398,15 +491,18 @@ body {
 }
 
 .tuner-toolbar input,
+.tuner-toolbar select,
 .load-form select,
 .load-form button,
-.tuner-actions button {
+.tuner-actions button,
+.spec-action-form button {
   border-radius: 16px;
   border: 1px solid var(--line);
   font: inherit;
 }
 
 .tuner-toolbar input,
+.tuner-toolbar select,
 .load-form select {
   padding: 14px 16px;
   background: var(--card-strong);
@@ -441,6 +537,64 @@ body {
 .feature-groups {
   display: grid;
   gap: 12px;
+}
+
+.advanced-panel {
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 252, 246, 0.82);
+  overflow: hidden;
+}
+
+.advanced-panel summary {
+  cursor: pointer;
+  padding: 16px 18px;
+  font-weight: 700;
+}
+
+.advanced-panel-body {
+  display: grid;
+  gap: 14px;
+  padding: 0 18px 18px;
+}
+
+.model-parameter-group {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.model-parameter-header {
+  display: grid;
+  gap: 4px;
+}
+
+.model-parameter-header h3,
+.model-parameter-header p {
+  margin: 0;
+}
+
+.model-parameter-header p,
+.model-parameter-grid small {
+  color: var(--muted);
+}
+
+.model-parameter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.model-parameter-grid label {
+  display: grid;
+  gap: 6px;
+}
+
+.model-parameter-grid small {
+  line-height: 1.45;
 }
 
 .feature-group {
@@ -495,6 +649,69 @@ body {
   flex-wrap: wrap;
 }
 
+.spec-library {
+  margin-top: 28px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+
+.spec-library-header {
+  margin-bottom: 0;
+}
+
+.spec-table td strong {
+  display: block;
+}
+
+.spec-actions-cell {
+  display: grid;
+  gap: 10px;
+  min-width: 260px;
+}
+
+.spec-action-form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.spec-action-form button {
+  min-height: 44px;
+  padding: 11px 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.spec-action-form input[type="text"] {
+  min-width: 180px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--card-strong);
+  font: inherit;
+}
+
+.destructive-button {
+  background: linear-gradient(135deg, #f3d7d1, #e6b8ae) !important;
+  color: #5e1d15 !important;
+}
+
+.tuner-actions button,
+.load-form button,
+.spec-action-form button,
+.predict-form button,
+.slate-form button,
+.matchup-actions button,
+.date-nav-button {
+  box-shadow: 0 14px 28px rgba(18, 32, 39, 0.11);
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease,
+    filter 160ms ease;
+}
+
 .tuner-actions button,
 .load-form button {
   padding: 16px 20px;
@@ -505,8 +722,22 @@ body {
 }
 
 .secondary-button {
-  background: linear-gradient(135deg, #efe8d5, #ded6be) !important;
+  background: linear-gradient(135deg, #f7f0de, #e7dcc2) !important;
+  border-color: rgba(18, 32, 39, 0.16) !important;
   color: var(--ink) !important;
+}
+
+.predict-form select,
+.slate-form select,
+.tuner-toolbar select,
+.load-form select {
+  appearance: none;
+  background-color: var(--card-strong);
+  background-image: var(--select-caret-url);
+  background-position: right 14px center;
+  background-repeat: no-repeat;
+  background-size: 18px;
+  padding-right: 44px;
 }
 
 .message,
@@ -516,6 +747,20 @@ body {
   border-radius: 22px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.65);
+}
+
+.message,
+.sync-banner {
+  opacity: 1;
+  transition:
+    opacity 5000ms ease,
+    transform 5000ms ease;
+}
+
+.message.notice-fading,
+.sync-banner.notice-fading {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 .message p,
@@ -566,10 +811,33 @@ body {
   color: #154b2b;
 }
 
+.sync-banner-warning {
+  background: rgba(214, 158, 46, 0.2);
+  border-color: rgba(176, 126, 24, 0.38);
+  color: #6b4e00;
+}
+
+.sync-banner-error {
+  background: rgba(171, 48, 48, 0.16);
+  border-color: rgba(136, 28, 28, 0.34);
+  color: #6f1d1d;
+}
+
 .sync-banner-refreshing {
   background: rgba(171, 48, 48, 0.16);
   border-color: rgba(136, 28, 28, 0.34);
   color: #6f1d1d;
+}
+
+.predict-form button:hover,
+.slate-form button:hover,
+.tuner-actions button:hover,
+.load-form button:hover,
+.spec-action-form button:hover,
+.matchup-actions button:hover,
+.date-nav-button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 18px 32px rgba(18, 32, 39, 0.14);
 }
 
 .sync-banner-close {
@@ -645,6 +913,10 @@ body {
   margin-top: 0;
 }
 
+.compact-banner {
+  margin-top: 0;
+}
+
 .developer-panel {
   margin-top: 22px;
 }
@@ -678,6 +950,184 @@ body {
   margin-top: 4px;
   font-size: 0.82rem;
   color: var(--muted);
+}
+
+.date-navigator {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.date-nav-form {
+  margin: 0;
+}
+
+.date-nav-button {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1.2rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.date-nav-button:hover {
+  background: rgba(18, 32, 39, 0.08);
+}
+
+.team-abbrev {
+  color: var(--team-color, var(--ink));
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.matchup-grid {
+  margin-top: 18px;
+  display: grid;
+  gap: 16px;
+}
+
+.matchup-actions {
+  margin-top: 18px;
+}
+
+.matchup-actions button {
+  width: 100%;
+  padding: 16px 20px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: linear-gradient(135deg, var(--accent-2), #a34926);
+  color: #fff8f0;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.matchup-card {
+  padding: 18px;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: rgba(255, 252, 246, 0.9);
+}
+
+.matchup-card-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.95rem;
+}
+
+.matchup-divider {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.matchup-status {
+  margin-left: auto;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(18, 32, 39, 0.08);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pitcher-showdown {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.pitcher-panel {
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.pitcher-bio {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+
+.pitcher-headshot {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  object-fit: cover;
+  border: 1px solid rgba(18, 32, 39, 0.12);
+  background: #efe8d5;
+}
+
+.placeholder-headshot {
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.pitcher-name {
+  font-weight: 800;
+  font-size: 1rem;
+}
+
+.pitcher-team-meta {
+  margin-top: 6px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.pitcher-stats {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pitcher-stats span {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(18, 32, 39, 0.04);
+  color: var(--muted);
+}
+
+.pitcher-stats strong {
+  color: var(--ink);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.table-player {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.table-player-headshot {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 1px solid rgba(18, 32, 39, 0.12);
+  background: #efe8d5;
 }
 
 .developer-panel h3 {
@@ -718,7 +1168,10 @@ pre {
   .developer-grid,
   .predict-form,
   .slate-form,
-  .feature-options {
+  .model-parameter-grid,
+  .feature-options,
+  .pitcher-showdown,
+  .pitcher-stats {
     grid-template-columns: 1fr;
   }
 
@@ -733,6 +1186,10 @@ pre {
 
   .slate-form {
     display: grid;
+  }
+
+  .slate-custom-form {
+    grid-template-columns: 1fr;
   }
 
   .tuner-actions,

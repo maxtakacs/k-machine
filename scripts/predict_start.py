@@ -16,17 +16,39 @@ from k_machine.config import DEFAULT_MODEL_TYPE, MODEL_CATALOG
 from k_machine.odds.service import build_matchup_line_context, line_context_to_comparison
 from k_machine.predict.service import predict_matchup
 from k_machine.runtime.sync import ensure_runtime_current
-from k_machine.tuning.specs import load_spec, normalize_model_type
+from k_machine.slate.service import DEFAULT_UPCOMING_SEARCH_DAYS, project_daily_slate
+from k_machine.tuning.specs import load_spec, list_saved_specs, normalize_model_type, spec_exists
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Predict strikeouts for a selected pitcher vs team.")
-    parser.add_argument("--pitcher", required=True, help='Pitcher name, for example "Zac Gallen".')
-    parser.add_argument("--team", required=True, help='Opponent team code, for example "LAD".')
+    parser.add_argument("--pitcher", help='Pitcher name, for example "Zac Gallen".')
+    parser.add_argument("--team", help='Opponent team code, for example "LAD".')
     parser.add_argument(
         "--cutoff-date",
         default=pd.Timestamp.today().strftime("%Y-%m-%d"),
         help="Prediction cutoff date in YYYY-MM-DD. Defaults to today.",
+    )
+    parser.add_argument(
+        "--today",
+        action="store_true",
+        help=(
+            "Project the next available regular-season or postseason slate starting from today. "
+            "If there are no games today, the script searches ahead up to 30 days."
+        ),
+    )
+    parser.add_argument(
+        "--slate-date",
+        help=(
+            "Project the next available regular-season or postseason slate starting from this date "
+            "in YYYY-MM-DD."
+        ),
+    )
+    parser.add_argument(
+        "--upcoming-window-days",
+        type=int,
+        default=DEFAULT_UPCOMING_SEARCH_DAYS,
+        help="How many days ahead slate mode may search. Defaults to 30.",
     )
     parser.add_argument(
         "--home-start",
@@ -48,26 +70,62 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--spec",
+        action="append",
+        dest="spec_names",
+        help=(
+            "Saved spec name to run. Repeat this flag to compare multiple saved specs at once. "
+            "Defaults to the active spec."
+        ),
+    )
+    parser.add_argument(
         "--model-type",
         action="append",
-        dest="model_types",
+        dest="legacy_model_types",
         help=(
-            "Model type to run. Repeat this flag to compare multiple models at once. "
-            f"Available values: {', '.join(MODEL_CATALOG)}."
+            "Deprecated compatibility flag. Prefer --spec. If provided, the value must resolve "
+            "to an existing saved spec or to a model type that maps to exactly one saved spec."
         ),
     )
     return parser.parse_args()
 
 
-def main() -> None:
-    args = parse_args()
+def _selected_spec_names(args: argparse.Namespace) -> list[str]:
     active_spec = load_spec()
-    default_model_type = normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE))
-    selected_model_types = [
-        normalize_model_type(model_type)
-        for model_type in (args.model_types or [default_model_type])
-    ]
-    sync_result = ensure_runtime_current(requested_model_types=selected_model_types)
+    if args.spec_names:
+        selected = []
+        for spec_name in args.spec_names:
+            if not spec_exists(spec_name):
+                raise SystemExit(f"Saved spec '{spec_name}' does not exist.")
+            selected.append(str(load_spec(spec_name).get("name", spec_name)))
+        return list(dict.fromkeys(selected))
+
+    if args.legacy_model_types:
+        saved_specs = list_saved_specs()
+        resolved: list[str] = []
+        for raw_value in args.legacy_model_types:
+            if spec_exists(raw_value):
+                resolved.append(str(load_spec(raw_value).get("name", raw_value)))
+                continue
+            model_type = normalize_model_type(raw_value)
+            matches = [str(spec["name"]) for spec in saved_specs if spec.get("model_type") == model_type]
+            if len(matches) == 1:
+                resolved.append(matches[0])
+                continue
+            if not matches:
+                raise SystemExit(
+                    f"No saved specs use model type '{model_type}'. Create one in the Model Tuner or use --spec."
+                )
+            raise SystemExit(
+                f"Model type '{model_type}' maps to multiple saved specs ({', '.join(matches)}). Use --spec instead."
+            )
+        return list(dict.fromkeys(resolved))
+
+    return [str(active_spec.get("name", "active"))]
+
+
+def _run_single_matchup(args: argparse.Namespace, selected_spec_names: list[str]) -> None:
+    sync_result = ensure_runtime_current(requested_spec_names=selected_spec_names)
     starts = sync_result.starts
     cutoff_date = pd.to_datetime(args.cutoff_date)
     source_max_date = starts["game_date"].max()
@@ -96,8 +154,9 @@ def main() -> None:
             home_start=bool(1 if args.home_start == "home" else 0),
             refresh_live=pd.to_datetime(cutoff_date).normalize() >= pd.Timestamp.today().normalize(),
         )
-    for model_type in selected_model_types:
-        model, metadata = sync_result.models[model_type]
+    for spec_name in selected_spec_names:
+        model, metadata = sync_result.models[spec_name]
+        model_type = metadata.get("model_type", DEFAULT_MODEL_TYPE)
         result = predict_matchup(
             starts=starts,
             model=model,
@@ -108,6 +167,7 @@ def main() -> None:
             home_start=1 if args.home_start == "home" else 0,
         )
         result["developer_mode"] = args.developer_mode
+        result["spec_name"] = spec_name
         result["model_type"] = model_type
         result["model_label"] = MODEL_CATALOG[model_type]["label"]
         if args.compare_lines:
@@ -117,7 +177,65 @@ def main() -> None:
                 game_date=cutoff_date,
             )
         results.append(result)
-    print(json.dumps({"results": results}, indent=2))
+    print(json.dumps({"results": results, "selected_specs": selected_spec_names}, indent=2))
+
+
+def _run_slate_mode(args: argparse.Namespace, selected_spec_names: list[str]) -> None:
+    start_date = pd.to_datetime(args.slate_date or pd.Timestamp.today()).normalize()
+    sync_result = ensure_runtime_current(requested_spec_names=selected_spec_names)
+    starts = sync_result.starts
+    source_max_date = starts["game_date"].max()
+    print(json.dumps({"sync": sync_result.message}, indent=2))
+
+    slate_result = project_daily_slate(
+        starts=starts,
+        model_bundles=sync_result.models,
+        selected_spec_names=selected_spec_names,
+        game_date=start_date,
+        compare_to_line=args.compare_lines,
+        search_upcoming=True,
+        max_days_ahead=args.upcoming_window_days,
+    )
+    if slate_result.get("selected_date"):
+        actual_date = pd.to_datetime(slate_result["selected_date"])
+        cutoff_date = actual_date - pd.Timedelta(days=1)
+        if cutoff_date > source_max_date:
+            print(
+                json.dumps(
+                    {
+                        "warning": (
+                            f"Resolved slate date {actual_date.date()} uses cutoff {cutoff_date.date()}, "
+                            f"which is later than the latest local data point {source_max_date.date()}. "
+                            "Predictions will use all data currently cached."
+                        )
+                    },
+                    indent=2,
+                )
+            )
+    else:
+        print(json.dumps({"message": "No upcoming games could be found."}, indent=2))
+
+    print(json.dumps({"slate": slate_result}, indent=2))
+
+
+def main() -> None:
+    args = parse_args()
+    selected_spec_names = _selected_spec_names(args)
+    slate_mode = args.today or args.slate_date is not None
+    if args.today and args.slate_date:
+        raise SystemExit("Use either --today or --slate-date, not both.")
+    if slate_mode:
+        if args.pitcher or args.team:
+            raise SystemExit("Slate mode does not accept --pitcher or --team.")
+        _run_slate_mode(args, selected_spec_names)
+        return
+
+    if not args.pitcher or not args.team:
+        raise SystemExit(
+            "Single-matchup mode requires both --pitcher and --team. "
+            "Use --today or --slate-date for automatic daily slate predictions."
+        )
+    _run_single_matchup(args, selected_spec_names)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import io
+import re
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 import pandas as pd
 import requests
 
+from k_machine.dates import human_date
 from k_machine.odds.service import (
     MatchupRequest,
     build_line_comparison,
@@ -17,25 +24,219 @@ from k_machine.features.baseline import resolve_pitcher_name
 
 
 SCHEDULE_URL = "https://statsapi.mlb.com/api/v1/schedule"
+ELIGIBLE_GAME_TYPES = {"R", "F", "D", "L", "W", "C"}
+DEFAULT_UPCOMING_SEARCH_DAYS = 30
+MLB_LOCAL_TIMEZONE = "America/New_York"
+ROOT = Path(__file__).resolve().parents[3]
+CHADWICK_REGISTER_PATH = ROOT / ".pybaseball" / "cache" / "chadwick-register.csv"
+CHADWICK_REGISTER_URL = "https://github.com/chadwickbureau/register/archive/refs/heads/master.zip"
+PLAYER_PAGE_URL = "https://www.baseball-reference.com/players/{prefix}/{bbref_id}.shtml"
+REQUEST_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+    )
+}
+HEADSHOT_PATTERN = re.compile(
+    r'<img[^>]+alt="Photo of [^"]+"[^>]+src="([^"]+)"|<img[^>]+src="([^"]+)"[^>]+alt="Photo of [^"]+"',
+    re.IGNORECASE,
+)
+PEOPLE_FILE_PATTERN = re.compile(r"/people.+csv$")
 
 
 @dataclass
 class SlateGame:
     game_pk: int
     game_date: pd.Timestamp
+    local_game_date: pd.Timestamp
     status: str
+    game_type: str
     away_team: str
     home_team: str
+    away_pitcher_id: int | None
     away_pitcher: str | None
+    home_pitcher_id: int | None
     home_pitcher: str | None
 
 
+@dataclass
+class SlateSearchResult:
+    requested_date: pd.Timestamp
+    selected_date: pd.Timestamp | None
+    search_end_date: pd.Timestamp
+    used_fallback_date: bool
+    search_upcoming: bool
+    games: list[SlateGame]
+
+
+def _normalized_date(value: pd.Timestamp) -> pd.Timestamp:
+    return pd.to_datetime(value).normalize()
+
+
+def _local_game_date(value: pd.Timestamp) -> pd.Timestamp:
+    timestamp = pd.to_datetime(value)
+    if timestamp.tzinfo is None:
+        return timestamp.normalize()
+    return timestamp.tz_convert(MLB_LOCAL_TIMEZONE).normalize().tz_localize(None)
+
+
+def _resolved_slate_date(games: list[SlateGame]) -> pd.Timestamp | None:
+    if not games:
+        return None
+    return min(game.local_game_date for game in games)
+
+
+def _extract_people_table(zip_bytes: bytes) -> pd.DataFrame:
+    archive = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    frames: list[pd.DataFrame] = []
+    for zip_info in archive.infolist():
+        if not re.search(PEOPLE_FILE_PATTERN, zip_info.filename):
+            continue
+        frames.append(pd.read_csv(io.BytesIO(archive.read(zip_info.filename)), low_memory=False))
+    if not frames:
+        raise ValueError("Could not find Chadwick register people files.")
+    return pd.concat(frames, axis=0, ignore_index=True)
+
+
+def _download_chadwick_register() -> pd.DataFrame:
+    response = requests.get(CHADWICK_REGISTER_URL, headers=REQUEST_HEADERS, timeout=60)
+    response.raise_for_status()
+    table = _extract_people_table(response.content)
+    cols_to_keep = [
+        "name_last",
+        "name_first",
+        "key_mlbam",
+        "key_bbref",
+        "mlb_played_first",
+        "mlb_played_last",
+    ]
+    filtered = table.loc[:, cols_to_keep].dropna(subset=["key_mlbam", "key_bbref"])
+    filtered["key_mlbam"] = filtered["key_mlbam"].astype(int)
+    CHADWICK_REGISTER_PATH.parent.mkdir(parents=True, exist_ok=True)
+    filtered.to_csv(CHADWICK_REGISTER_PATH, index=False)
+    return filtered
+
+
+@lru_cache(maxsize=1)
+def _load_chadwick_register() -> pd.DataFrame:
+    if CHADWICK_REGISTER_PATH.exists():
+        table = pd.read_csv(CHADWICK_REGISTER_PATH)
+    else:
+        table = _download_chadwick_register()
+    return table.dropna(subset=["key_mlbam", "key_bbref"]).copy()
+
+
+@lru_cache(maxsize=512)
+def _bbref_id_for_mlbam(player_id: int) -> str | None:
+    table = _load_chadwick_register()
+    matches = table.loc[table["key_mlbam"] == int(player_id), "key_bbref"]
+    if matches.empty:
+        return None
+    return str(matches.iloc[0]).strip() or None
+
+
+@lru_cache(maxsize=512)
+def _fetch_pitcher_headshot_url(player_id: int) -> str | None:
+    bbref_id = _bbref_id_for_mlbam(player_id)
+    if not bbref_id:
+        return None
+    response = requests.get(
+        PLAYER_PAGE_URL.format(prefix=bbref_id[0], bbref_id=bbref_id),
+        headers=REQUEST_HEADERS,
+        timeout=30,
+    )
+    response.raise_for_status()
+    match = HEADSHOT_PATTERN.search(response.text)
+    if not match:
+        return None
+    return match.group(1) or match.group(2)
+
+
+@lru_cache(maxsize=1024)
+def _fetch_pitcher_stats(player_id: int, season: int) -> dict | None:
+    response = requests.get(
+        f"https://statsapi.mlb.com/api/v1/people/{player_id}/stats",
+        params={"stats": "season", "group": "pitching", "season": season},
+        headers=REQUEST_HEADERS,
+        timeout=30,
+    )
+    response.raise_for_status()
+    stats = response.json().get("stats", [])
+    if not stats:
+        return None
+    splits = stats[0].get("splits", [])
+    if not splits:
+        return None
+    stat_row = splits[0].get("stat", {})
+    if not stat_row:
+        return None
+    return {
+        "season": str(splits[0].get("season", season)),
+        "era": stat_row.get("era"),
+        "k_per_9": stat_row.get("strikeoutsPer9Inn"),
+        "whip": stat_row.get("whip"),
+    }
+
+
+def _resolve_pitcher_stats(player_id: int | None, target_date: pd.Timestamp) -> dict | None:
+    if player_id is None:
+        return None
+    target_season = _normalized_date(target_date).year
+    for season in range(target_season, target_season - 4, -1):
+        try:
+            stats = _fetch_pitcher_stats(player_id, season)
+        except Exception:  # noqa: BLE001
+            stats = None
+        if stats:
+            return stats
+    return None
+
+
+def _load_pitcher_profile(player_id: int | None, target_date: pd.Timestamp) -> dict:
+    if player_id is None:
+        return {"headshot_url": None, "season_stats": None}
+    try:
+        headshot_url = _fetch_pitcher_headshot_url(player_id)
+    except Exception:  # noqa: BLE001
+        headshot_url = None
+    season_stats = _resolve_pitcher_stats(player_id, target_date)
+    return {
+        "headshot_url": headshot_url,
+        "season_stats": season_stats,
+    }
+
+
+def _build_pitcher_profiles(games: list[SlateGame], target_date: pd.Timestamp) -> dict[int, dict]:
+    pitcher_ids = {
+        pitcher_id
+        for game in games
+        for pitcher_id in (game.away_pitcher_id, game.home_pitcher_id)
+        if pitcher_id is not None
+    }
+    if not pitcher_ids:
+        return {}
+
+    profiles: dict[int, dict] = {}
+    with ThreadPoolExecutor(max_workers=min(8, len(pitcher_ids))) as executor:
+        future_map = {
+            executor.submit(_load_pitcher_profile, pitcher_id, target_date): pitcher_id
+            for pitcher_id in pitcher_ids
+        }
+        for future, pitcher_id in future_map.items():
+            try:
+                profiles[pitcher_id] = future.result()
+            except Exception:  # noqa: BLE001
+                profiles[pitcher_id] = {"headshot_url": None, "season_stats": None}
+    return profiles
+
+
 def fetch_daily_slate(game_date: pd.Timestamp) -> list[SlateGame]:
+    normalized_date = _normalized_date(game_date)
     response = requests.get(
         SCHEDULE_URL,
         params={
             "sportId": 1,
-            "date": game_date.strftime("%Y-%m-%d"),
+            "date": normalized_date.strftime("%Y-%m-%d"),
             "hydrate": "probablePitcher(note),team",
         },
         timeout=30,
@@ -48,28 +249,174 @@ def fetch_daily_slate(game_date: pd.Timestamp) -> list[SlateGame]:
 
     games: list[SlateGame] = []
     for game in dates[0].get("games", []):
+        game_type = str(game.get("gameType", "")).upper()
+        if game_type not in ELIGIBLE_GAME_TYPES:
+            continue
+        raw_game_date = pd.to_datetime(game.get("gameDate"))
         away = game.get("teams", {}).get("away", {})
         home = game.get("teams", {}).get("home", {})
+        away_pitcher = away.get("probablePitcher") or {}
+        home_pitcher = home.get("probablePitcher") or {}
         games.append(
             SlateGame(
                 game_pk=int(game["gamePk"]),
-                game_date=pd.to_datetime(game.get("gameDate")),
+                game_date=raw_game_date,
+                local_game_date=_local_game_date(raw_game_date),
                 status=str(game.get("status", {}).get("detailedState", "Unknown")),
+                game_type=game_type,
                 away_team=str(away.get("team", {}).get("abbreviation", "")),
                 home_team=str(home.get("team", {}).get("abbreviation", "")),
-                away_pitcher=(away.get("probablePitcher") or {}).get("fullName"),
-                home_pitcher=(home.get("probablePitcher") or {}).get("fullName"),
+                away_pitcher_id=(int(away_pitcher["id"]) if away_pitcher.get("id") is not None else None),
+                away_pitcher=away_pitcher.get("fullName"),
+                home_pitcher_id=(int(home_pitcher["id"]) if home_pitcher.get("id") is not None else None),
+                home_pitcher=home_pitcher.get("fullName"),
             )
         )
     return games
 
 
+def find_next_available_slate(
+    start_date: pd.Timestamp,
+    max_days_ahead: int = DEFAULT_UPCOMING_SEARCH_DAYS,
+) -> SlateSearchResult:
+    requested_date = _normalized_date(start_date)
+    search_end_date = requested_date + pd.Timedelta(days=max_days_ahead)
+    for day_offset in range(max_days_ahead + 1):
+        candidate_date = requested_date + pd.Timedelta(days=day_offset)
+        games = fetch_daily_slate(candidate_date)
+        if games:
+            resolved_date = _resolved_slate_date(games) or candidate_date
+            return SlateSearchResult(
+                requested_date=requested_date,
+                selected_date=resolved_date,
+                search_end_date=search_end_date,
+                used_fallback_date=resolved_date > requested_date,
+                search_upcoming=True,
+                games=games,
+            )
+    return SlateSearchResult(
+        requested_date=requested_date,
+        selected_date=None,
+        search_end_date=search_end_date,
+        used_fallback_date=False,
+        search_upcoming=True,
+        games=[],
+    )
+
+
+def _resolve_slate_search(
+    game_date: pd.Timestamp,
+    *,
+    search_upcoming: bool,
+    max_days_ahead: int,
+) -> SlateSearchResult:
+    requested_date = _normalized_date(game_date)
+    if search_upcoming:
+        return find_next_available_slate(requested_date, max_days_ahead=max_days_ahead)
+
+    exact_games = fetch_daily_slate(requested_date)
+    return SlateSearchResult(
+        requested_date=requested_date,
+        selected_date=_resolved_slate_date(exact_games),
+        search_end_date=requested_date,
+        used_fallback_date=False,
+        search_upcoming=False,
+        games=exact_games,
+    )
+
+
+def _status_message(slate_search: SlateSearchResult) -> str:
+    selected_date = slate_search.selected_date
+    if selected_date is None:
+        return (
+            "No upcoming games"
+            if slate_search.search_upcoming
+            else f"No games were scheduled for {human_date(slate_search.requested_date)}."
+        )
+    if slate_search.used_fallback_date:
+        return (
+            "No eligible regular-season or postseason games were found for "
+            f"{human_date(slate_search.requested_date)}. "
+            f"Showing the next available slate on {human_date(selected_date)}."
+        )
+    return f"Showing slate for {human_date(selected_date)}."
+
+
+def _serialize_pitcher(
+    *,
+    pitcher_name: str | None,
+    pitcher_id: int | None,
+    profiles: dict[int, dict],
+) -> dict:
+    profile = profiles.get(pitcher_id or -1, {})
+    season_stats = profile.get("season_stats")
+    return {
+        "id": pitcher_id,
+        "name": pitcher_name or "TBD",
+        "headshot_url": profile.get("headshot_url"),
+        "season": season_stats.get("season") if season_stats else None,
+        "era": season_stats.get("era") if season_stats else None,
+        "k_per_9": season_stats.get("k_per_9") if season_stats else None,
+        "whip": season_stats.get("whip") if season_stats else None,
+    }
+
+
+def _serialize_matchup(game: SlateGame, profiles: dict[int, dict]) -> dict:
+    return {
+        "game_pk": game.game_pk,
+        "game_date": game.local_game_date.strftime("%Y-%m-%d"),
+        "status": game.status,
+        "away_team": game.away_team,
+        "home_team": game.home_team,
+        "away_pitcher": _serialize_pitcher(
+            pitcher_name=game.away_pitcher,
+            pitcher_id=game.away_pitcher_id,
+            profiles=profiles,
+        ),
+        "home_pitcher": _serialize_pitcher(
+            pitcher_name=game.home_pitcher,
+            pitcher_id=game.home_pitcher_id,
+            profiles=profiles,
+        ),
+    }
+
+
+def preview_daily_slate(
+    game_date: pd.Timestamp,
+    *,
+    search_upcoming: bool = False,
+    max_days_ahead: int = DEFAULT_UPCOMING_SEARCH_DAYS,
+) -> dict:
+    slate_search = _resolve_slate_search(
+        game_date,
+        search_upcoming=search_upcoming,
+        max_days_ahead=max_days_ahead,
+    )
+    selected_date = slate_search.selected_date
+    games = slate_search.games
+    profiles = _build_pitcher_profiles(games, selected_date or slate_search.requested_date)
+    display_date = selected_date if selected_date is not None else slate_search.requested_date
+    return {
+        "requested_date": slate_search.requested_date.strftime("%Y-%m-%d"),
+        "selected_date": (selected_date.strftime("%Y-%m-%d") if selected_date is not None else None),
+        "display_date": (display_date.strftime("%Y-%m-%d") if display_date is not None else None),
+        "game_count": len(games),
+        "matchups": [_serialize_matchup(game, profiles) for game in games],
+        "used_fallback_date": slate_search.used_fallback_date,
+        "has_games": bool(games),
+        "status_message": _status_message(slate_search),
+        "search_end_date": slate_search.search_end_date.strftime("%Y-%m-%d"),
+        "search_upcoming": slate_search.search_upcoming,
+    }
+
+
 def _project_game_side(
     starts: pd.DataFrame,
     model_bundles: dict[str, tuple[object, dict]],
-    selected_model_types: list[str],
+    selected_spec_names: list[str],
     game: SlateGame,
     pitcher_name: str | None,
+    pitcher_profile: dict | None,
     opponent_team: str,
     home_start: int,
     cutoff_date: pd.Timestamp,
@@ -78,14 +425,15 @@ def _project_game_side(
 ) -> dict:
     row = {
         "game_pk": game.game_pk,
-        "game_date": game.game_date.strftime("%Y-%m-%d"),
+        "game_date": game.local_game_date.strftime("%Y-%m-%d"),
         "status": game.status,
         "pitcher": pitcher_name or "TBD",
+        "pitcher_profile": pitcher_profile or {"headshot_url": None, "season": None, "era": None, "k_per_9": None, "whip": None},
         "opponent_team": opponent_team,
         "home_start": bool(home_start),
         "cutoff_date": cutoff_date.strftime("%Y-%m-%d"),
-        "projections": {model_type: None for model_type in selected_model_types},
-        "line_comparisons": {model_type: None for model_type in selected_model_types},
+        "projections": {spec_name: None for spec_name in selected_spec_names},
+        "line_comparisons": {spec_name: None for spec_name in selected_spec_names},
         "details": None,
     }
     if not pitcher_name:
@@ -94,8 +442,8 @@ def _project_game_side(
 
     try:
         representative_result: dict | None = None
-        for model_type in selected_model_types:
-            model, metadata = model_bundles[model_type]
+        for spec_name in selected_spec_names:
+            model, metadata = model_bundles[spec_name]
             result = predict_matchup(
                 starts=starts,
                 model=model,
@@ -105,10 +453,10 @@ def _project_game_side(
                 cutoff_date=cutoff_date,
                 home_start=home_start,
             )
-            row["projections"][model_type] = float(result["predicted_strikeouts"])
+            row["projections"][spec_name] = float(result["predicted_strikeouts"])
             if compare_to_line:
                 if line_contexts is None:
-                    row["line_comparisons"][model_type] = build_line_comparison(
+                    row["line_comparisons"][spec_name] = build_line_comparison(
                         starts=starts,
                         pitcher=result["pitcher"],
                         opponent_team=opponent_team,
@@ -122,7 +470,7 @@ def _project_game_side(
                         line_matchup_key(game.game_date, result["pitcher"], opponent_team, bool(home_start)),
                         {},
                     )
-                    row["line_comparisons"][model_type] = line_context_to_comparison(
+                    row["line_comparisons"][spec_name] = line_context_to_comparison(
                         line_context=line_context,
                         predicted_strikeouts=float(result["predicted_strikeouts"]),
                         game_date=game.game_date,
@@ -145,12 +493,40 @@ def _project_game_side(
 def project_daily_slate(
     starts: pd.DataFrame,
     model_bundles: dict[str, tuple[object, dict]],
-    selected_model_types: list[str],
+    selected_spec_names: list[str],
     game_date: pd.Timestamp,
     compare_to_line: bool = False,
+    search_upcoming: bool = False,
+    max_days_ahead: int = DEFAULT_UPCOMING_SEARCH_DAYS,
 ) -> dict:
-    games = fetch_daily_slate(game_date)
-    cutoff_date = pd.to_datetime(game_date.normalize()) - pd.Timedelta(days=1)
+    slate_search = _resolve_slate_search(
+        game_date,
+        search_upcoming=search_upcoming,
+        max_days_ahead=max_days_ahead,
+    )
+
+    selected_date = slate_search.selected_date
+    if selected_date is None:
+        return {
+            "requested_date": slate_search.requested_date.strftime("%Y-%m-%d"),
+            "selected_date": None,
+            "display_date": slate_search.requested_date.strftime("%Y-%m-%d"),
+            "cutoff_date": None,
+            "game_count": 0,
+            "selected_spec_names": selected_spec_names,
+            "compare_to_line": compare_to_line,
+            "rows": [],
+            "used_fallback_date": False,
+            "has_games": False,
+            "status_message": _status_message(slate_search),
+            "search_end_date": slate_search.search_end_date.strftime("%Y-%m-%d"),
+            "matchups": [],
+            "search_upcoming": slate_search.search_upcoming,
+        }
+
+    games = slate_search.games
+    profiles = _build_pitcher_profiles(games, selected_date)
+    cutoff_date = selected_date - pd.Timedelta(days=1)
     slate_matchups: list[MatchupRequest] = []
     if compare_to_line:
         for game in games:
@@ -189,9 +565,14 @@ def project_daily_slate(
             _project_game_side(
                 starts=starts,
                 model_bundles=model_bundles,
-                selected_model_types=selected_model_types,
+                selected_spec_names=selected_spec_names,
                 game=game,
                 pitcher_name=game.away_pitcher,
+                pitcher_profile=_serialize_pitcher(
+                    pitcher_name=game.away_pitcher,
+                    pitcher_id=game.away_pitcher_id,
+                    profiles=profiles,
+                ),
                 opponent_team=game.home_team,
                 home_start=0,
                 cutoff_date=cutoff_date,
@@ -203,9 +584,14 @@ def project_daily_slate(
             _project_game_side(
                 starts=starts,
                 model_bundles=model_bundles,
-                selected_model_types=selected_model_types,
+                selected_spec_names=selected_spec_names,
                 game=game,
                 pitcher_name=game.home_pitcher,
+                pitcher_profile=_serialize_pitcher(
+                    pitcher_name=game.home_pitcher,
+                    pitcher_id=game.home_pitcher_id,
+                    profiles=profiles,
+                ),
                 opponent_team=game.away_team,
                 home_start=1,
                 cutoff_date=cutoff_date,
@@ -215,10 +601,18 @@ def project_daily_slate(
         )
 
     return {
-        "selected_date": game_date.strftime("%Y-%m-%d"),
+        "requested_date": slate_search.requested_date.strftime("%Y-%m-%d"),
+        "selected_date": selected_date.strftime("%Y-%m-%d"),
+        "display_date": selected_date.strftime("%Y-%m-%d"),
         "cutoff_date": cutoff_date.strftime("%Y-%m-%d"),
         "game_count": len(games),
-        "selected_model_types": selected_model_types,
+        "selected_spec_names": selected_spec_names,
         "compare_to_line": compare_to_line,
         "rows": rows,
+        "used_fallback_date": slate_search.used_fallback_date,
+        "has_games": bool(games),
+        "status_message": _status_message(slate_search),
+        "search_end_date": slate_search.search_end_date.strftime("%Y-%m-%d"),
+        "matchups": [_serialize_matchup(game, profiles) for game in games],
+        "search_upcoming": slate_search.search_upcoming,
     }

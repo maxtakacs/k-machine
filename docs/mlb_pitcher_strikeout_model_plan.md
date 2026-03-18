@@ -69,11 +69,11 @@ For each game:
 
 Suggested initial training window:
 
-- 2022 through current date
+- 2023 through current date
 
-Preferred next step after baseline:
+Current implementation note:
 
-- 2021 through current date if data pull and storage remain manageable
+- the local corpus and starter-table workflow now operate from `2023-01-01` forward, with the current saved starter table spanning March 30, 2023 through September 28, 2025
 
 ## 2. Use a cutoff-date-first design
 
@@ -229,6 +229,11 @@ Potential later additions:
 - weather
 - umpire
 - projected lineup strikeout rate
+
+Current implementation note:
+
+- historical training rows now already include lineup-aware batter-versus-pitcher aggregate features based on the actual starting lineup for that game
+- live projected or confirmed lineup ingestion is still the missing piece before those same lineup features can be used in pregame prediction flows
 
 ## Recency Weighting
 
@@ -442,11 +447,15 @@ Expected behavior:
 2. Resolve the pitcher identity.
 3. Resolve the opponent team.
 4. Build all pregame features using data on or before the cutoff date.
-5. Run the saved model.
+5. Run the selected saved spec or specs.
 6. Return:
    - predicted strikeouts
    - confidence interval or prediction band
    - top feature contributions or summary drivers
+
+Current implementation note:
+
+- the CLI now supports `--spec` for named saved specs, can compare multiple saved specs in one run, and also supports automatic slate mode through `--today` or `--slate-date`
 
 ### Option B: App
 
@@ -455,13 +464,19 @@ Provide a local app where the user can:
 1. Select a pitcher from a searchable list.
 2. Select an opponent team from a dropdown.
 3. Optionally change the cutoff date in developer mode.
-4. Run the model and view the prediction.
+4. Run one or more saved specs and view the prediction.
 
 Required app behavior:
 
 - default mode assumes today as the cutoff
 - developer mode exposes historical cutoff controls
 - the model should behave as if the selected pitcher and team are facing each other on the chosen date
+
+Current implementation note:
+
+- the app now has a dedicated Workbench page, a separate Slate page, and a Model Tuner page
+- the Model Tuner now saves named specs that bundle model family, feature set, training window, and hyperparameters together
+- those named saved specs are now the runtime prediction units used by both the UI and CLI
 
 ## 17. Developer mode
 
@@ -478,7 +493,7 @@ Developer mode controls:
 - cutoff date
 - optional start-season override
 - optional decay constant override
-- optional model version override
+- optional saved-spec override
 
 Useful outputs in developer mode:
 
@@ -552,18 +567,31 @@ Existing local prototype files:
 - [outputs/feature_analysis.csv](/Users/maxxe/VSCode/Projects/k-machine/outputs/feature_analysis.csv)
 - [outputs/model_metrics.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/model_metrics.json)
 
+Current implementation note:
+
+- the current saved tuned default is a HistGB Poisson saved spec with holdout metrics around `MAE 1.8302`, `RMSE 2.3047`, and `R^2 0.1342`
+- the project now also supports Extra Trees, Random Forest, and Poisson GLM inside the saved-spec workflow, plus a broader search script for feature-subset and hyperparameter experiments
+
 ## Future Plans
 
 ## 20. Daily slate automation
 
-Add a one-button workflow that:
+The first phase of this is now partially implemented.
 
-1. pulls current or future game slates
-2. identifies the probable starting pitchers for each game
-3. identifies which teams they are facing
-4. builds prediction rows for every listed starter
-5. runs the model for the whole slate
-6. generates a report of predicted strikeout totals for every starting pitcher that day
+Current implemented behavior:
+
+1. the slate page can auto-load today's slate or the next eligible regular-season/postseason slate within a 30-day lookahead
+2. the matchup browser can also be stepped exact-day with previous/next arrows and can stay on no-game dates
+3. the page can show probable starters before any projections are run
+4. the matchup browser now has a one-click action that runs predictions on the currently viewed slate with the active spec
+5. a separate custom slate runner can still project an arbitrary calendar date with selected saved specs
+6. the slate UI now shares the same saved-spec runtime model as the workbench and CLI
+
+Still planned:
+
+1. generate a saved report or export for the slate
+2. archive daily slate outputs locally
+3. improve handling for TBD or late-changing probable starters
 
 Preferred output options:
 
@@ -579,22 +607,37 @@ For the initial slate implementation:
 
 ## 21. Real-time and near-real-time data
 
-Future work should include automatically pulling fresher schedule and probable starter data for:
+This is also partially implemented now.
 
-- today’s slate
-- tomorrow’s slate
-- future scheduled games where probable starters are posted
+Current implemented behavior:
+
+- live MLB schedule pulls are used for slate-page resolution
+- probable starters are ingested from the live schedule feed when available
+- the app can search forward from today to the next eligible regular-season/postseason slate
+- exact-day manual browsing is separate from automatic forward-search behavior
+
+Still planned:
+
+- background refresh while the user remains on the page
+- richer handling for late probable-starter changes and TBD cases
+- alternate/fallback probable-starter sources if the current schedule feed is incomplete
 
 This may require supplementing `pybaseball` with another source for probable starters if needed.
 
 ## 22. Visual presentation upgrades
 
-Add presentation assets to the app and reports:
+This is partially implemented now.
 
-- starting pitcher headshots from a source that covers active MLB players
+Current implemented behavior:
+
+- starting pitcher headshots are shown on the slate page
+- team branding is partially represented through team-primary color styling in matchup and prediction views
+
+Still planned:
+
 - team logos
-- pitcher team branding
-- opponent team branding
+- broader pitcher/team branding treatment
+- richer report-display assets outside the current slate page
 
 Display them next to predictions so the slate report is easier to scan.
 
@@ -602,12 +645,12 @@ Display them next to predictions so the slate report is easier to scan.
 
 Later improvements to consider:
 
-- probable lineup strikeout rates
-- batter-level expected lineup composition
+- live probable lineup strikeout rates
+- batter-level expected lineup composition for future games
 - park effects
 - weather effects
 - umpire effects
-- betting-line comparisons
+- deeper betting-line comparisons beyond the current same-day/next-day gated workflow
 - prediction intervals and probability distributions
 - top comparable historical starts
 

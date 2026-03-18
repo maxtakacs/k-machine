@@ -3,12 +3,20 @@ from __future__ import annotations
 import json
 import os
 import warnings
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from k_machine.config import CORPUS_METADATA_PATH, OUTPUT_DIR, RAW_DATA_DIR, ROOT, STARTER_TABLE_PATH
+from k_machine.config import (
+    CORPUS_METADATA_PATH,
+    LINEUP_MATCHUP_FEATURES,
+    OUTPUT_DIR,
+    RAW_DATA_DIR,
+    ROOT,
+    STARTER_TABLE_PATH,
+)
 
 
 CACHE_DIR = ROOT / ".pybaseball" / "cache"
@@ -49,6 +57,10 @@ PITCH_GROUPS = {
     "sl_share": {"SL", "ST", "SV"},
     "cu_share": {"CU", "KC", "CS"},
     "ch_share": {"CH", "FS", "FO", "SC"},
+}
+LINEUP_MATCHUP_WINDOWS = {
+    "365d": 365,
+    "730d": 730,
 }
 
 
@@ -123,6 +135,174 @@ def rolling_shifted_mean(
     )
 
 
+def _build_plate_appearance_table(data: pd.DataFrame) -> pd.DataFrame:
+    pa_frame = (
+        data.sort_values(["game_date", "game_pk", "inning", "at_bat_number", "pitch_number"])
+        .drop_duplicates(subset=["game_pk", "at_bat_number"], keep="last")
+        .loc[
+            :,
+            [
+                "game_date",
+                "game_pk",
+                "at_bat_number",
+                "pitcher",
+                "player_name",
+                "batter",
+                "stand",
+                "events",
+                "batting_team",
+            ],
+        ]
+        .copy()
+    )
+    pa_frame["is_strikeout"] = pa_frame["events"].isin(STRIKEOUT_EVENTS).astype(int)
+    return pa_frame
+
+
+def _infer_starting_lineups(plate_appearances: pd.DataFrame) -> pd.DataFrame:
+    lineup_frame = (
+        plate_appearances.sort_values(["game_date", "game_pk", "batting_team", "at_bat_number"])
+        .drop_duplicates(subset=["game_pk", "batting_team", "batter"], keep="first")
+        .copy()
+    )
+    lineup_frame["lineup_slot"] = lineup_frame.groupby(["game_pk", "batting_team"]).cumcount() + 1
+    return lineup_frame.loc[lineup_frame["lineup_slot"] <= 9, ["game_date", "game_pk", "batting_team", "batter", "lineup_slot"]]
+
+
+def _default_lineup_matchup_snapshot() -> dict[str, float]:
+    snapshot: dict[str, float] = {}
+    for suffix in LINEUP_MATCHUP_WINDOWS:
+        snapshot[f"lineup_bvp_batters_seen_last_{suffix}"] = 0.0
+        snapshot[f"lineup_bvp_pas_last_{suffix}"] = 0.0
+        snapshot[f"lineup_bvp_strikeouts_last_{suffix}"] = 0.0
+        snapshot[f"lineup_bvp_k_rate_last_{suffix}"] = np.nan
+        snapshot[f"lineup_bvp_avg_batter_k_rate_last_{suffix}"] = np.nan
+    return snapshot
+
+
+def _lineup_matchup_snapshot(
+    lineup_batters: list[tuple[int, int]],
+    history_lookup: dict[tuple[int, int], list[tuple[pd.Timestamp, int]]],
+    cutoff_date: pd.Timestamp,
+) -> dict[str, float]:
+    snapshot = _default_lineup_matchup_snapshot()
+    if not lineup_batters:
+        return snapshot
+
+    for suffix, window_days in LINEUP_MATCHUP_WINDOWS.items():
+        window_start = cutoff_date - pd.Timedelta(days=window_days)
+        batters_seen = 0
+        total_pas = 0
+        total_strikeouts = 0
+        batter_k_rates: list[float] = []
+
+        for matchup_history in (history_lookup.get(batter_key, []) for batter_key in lineup_batters):
+            window_history = [entry for entry in matchup_history if entry[0] >= window_start]
+            if not window_history:
+                continue
+            pa_count = len(window_history)
+            strikeouts = sum(entry[1] for entry in window_history)
+            batters_seen += 1
+            total_pas += pa_count
+            total_strikeouts += strikeouts
+            batter_k_rates.append(strikeouts / pa_count)
+
+        snapshot[f"lineup_bvp_batters_seen_last_{suffix}"] = float(batters_seen)
+        snapshot[f"lineup_bvp_pas_last_{suffix}"] = float(total_pas)
+        snapshot[f"lineup_bvp_strikeouts_last_{suffix}"] = float(total_strikeouts)
+        snapshot[f"lineup_bvp_k_rate_last_{suffix}"] = (
+            float(total_strikeouts / total_pas) if total_pas else np.nan
+        )
+        snapshot[f"lineup_bvp_avg_batter_k_rate_last_{suffix}"] = (
+            float(np.mean(batter_k_rates)) if batter_k_rates else np.nan
+        )
+    return snapshot
+
+
+def _build_lineup_matchup_features(
+    starts: pd.DataFrame,
+    plate_appearances: pd.DataFrame,
+    starting_lineups: pd.DataFrame,
+) -> pd.DataFrame:
+    default_snapshot = _default_lineup_matchup_snapshot()
+    default_frame = starts.loc[:, ["game_date", "game_pk", "pitcher"]].copy()
+    for feature_name in LINEUP_MATCHUP_FEATURES:
+        default_frame[feature_name] = default_snapshot[feature_name]
+
+    if starts.empty or plate_appearances.empty or starting_lineups.empty:
+        return default_frame
+
+    lineup_slots = starts.loc[:, ["game_date", "game_pk", "pitcher", "batting_team"]].merge(
+        starting_lineups,
+        on=["game_date", "game_pk", "batting_team"],
+        how="left",
+    )
+    if lineup_slots["batter"].dropna().empty:
+        return default_frame
+
+    matchup_history: dict[tuple[int, int], list[tuple[pd.Timestamp, int]]] = defaultdict(list)
+    lineup_by_game = {
+        key: group.sort_values(["pitcher", "lineup_slot"])
+        for key, group in lineup_slots.groupby(["game_date", "game_pk"], sort=True)
+    }
+    pa_by_game = {
+        key: group.sort_values("at_bat_number")
+        for key, group in plate_appearances.groupby(["game_date", "game_pk"], sort=True)
+    }
+
+    feature_rows: list[dict[str, float | int | pd.Timestamp]] = []
+    game_keys = sorted(set(lineup_by_game) | set(pa_by_game))
+    for game_key in game_keys:
+        game_date, game_pk = game_key
+        lineup_game = lineup_by_game.get(game_key)
+        if lineup_game is not None:
+            for (pitcher, _), start_group in lineup_game.groupby(["pitcher", "batting_team"], sort=False):
+                lineup_batters = [
+                    (int(pitcher), int(batter))
+                    for batter in start_group["batter"].dropna().tolist()
+                ]
+                snapshot = _lineup_matchup_snapshot(
+                    lineup_batters=lineup_batters,
+                    history_lookup=matchup_history,
+                    cutoff_date=pd.Timestamp(game_date),
+                )
+                snapshot.update(
+                    {
+                        "game_date": pd.Timestamp(game_date),
+                        "game_pk": int(game_pk),
+                        "pitcher": int(pitcher),
+                    }
+                )
+                feature_rows.append(snapshot)
+
+        pa_game = pa_by_game.get(game_key)
+        if pa_game is None:
+            continue
+        for row in pa_game.itertuples(index=False):
+            if pd.isna(row.pitcher) or pd.isna(row.batter):
+                continue
+            matchup_history[(int(row.pitcher), int(row.batter))].append(
+                (pd.Timestamp(row.game_date), int(row.is_strikeout))
+            )
+
+    lineup_feature_frame = pd.DataFrame(feature_rows)
+    if lineup_feature_frame.empty:
+        return default_frame
+
+    merged = default_frame.merge(
+        lineup_feature_frame,
+        on=["game_date", "game_pk", "pitcher"],
+        how="left",
+        suffixes=("", "_computed"),
+    )
+    for feature_name in LINEUP_MATCHUP_FEATURES:
+        computed_name = f"{feature_name}_computed"
+        if computed_name in merged.columns:
+            merged[feature_name] = merged[computed_name].combine_first(merged[feature_name])
+            merged = merged.drop(columns=[computed_name])
+    return merged
+
+
 def build_start_table(pitches: pd.DataFrame) -> pd.DataFrame:
     data = pitches.copy()
     if "game_type" in data.columns:
@@ -131,6 +311,8 @@ def build_start_table(pitches: pd.DataFrame) -> pd.DataFrame:
     data = data.sort_values(["game_date", "game_pk", "inning", "at_bat_number", "pitch_number"])
     data["pitcher_team"] = np.where(data["inning_topbot"] == "Top", data["home_team"], data["away_team"])
     data["batting_team"] = np.where(data["inning_topbot"] == "Top", data["away_team"], data["home_team"])
+    plate_appearances = _build_plate_appearance_table(data)
+    starting_lineups = _infer_starting_lineups(plate_appearances)
 
     starter_keys = (
         data.loc[:, ["game_pk", "pitcher_team", "pitcher", "player_name"]]
@@ -155,7 +337,7 @@ def build_start_table(pitches: pd.DataFrame) -> pd.DataFrame:
     starters["is_whiff"] = starters["description"].isin(WHIFF_DESCRIPTIONS).astype(int)
     starters["is_called_strike"] = starters["description"].isin(CALLED_STRIKE_DESCRIPTIONS).astype(int)
     starters["is_csw"] = (starters["is_whiff"] | starters["is_called_strike"]).astype(int)
-    starters["is_zone"] = starters["zone"].between(1, 9, inclusive="both").astype(int)
+    starters["is_zone"] = starters["zone"].between(1, 9, inclusive="both").fillna(False).astype(int)
     starters["is_pa_end"] = starters["events"].notna().astype(int)
     starters["is_strikeout"] = starters["events"].isin(STRIKEOUT_EVENTS).astype(int)
     starters["is_walk"] = starters["events"].isin(WALK_EVENTS).astype(int)
@@ -262,6 +444,8 @@ def build_start_table(pitches: pd.DataFrame) -> pd.DataFrame:
         starts["opp_pas_vs_hand_last_5"],
     )
     starts["opp_k_rate_last_5"] = safe_rate(starts["opp_strikeouts_last_5"], starts["opp_pas_last_5"])
+    lineup_matchup_features = _build_lineup_matchup_features(starts, plate_appearances, starting_lineups)
+    starts = starts.merge(lineup_matchup_features, on=["game_date", "game_pk", "pitcher"], how="left")
     return starts
 
 

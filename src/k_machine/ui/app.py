@@ -1,37 +1,82 @@
 from __future__ import annotations
 
+import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
-from flask import Flask, render_template, request
+from flask import Flask, redirect, render_template, request, url_for
 
 from k_machine.config import (
     DEFAULT_MODEL_TYPE,
     FEATURE_CATALOG,
     MODEL_CATALOG,
+    MODEL_HYPERPARAMETER_CATALOG,
     TRAINING_WINDOW_PRESETS,
-    model_artifact_paths,
 )
+from k_machine.dates import human_date
 from k_machine.models.training import save_trained_model, train_feature_model
-from k_machine.odds.service import build_matchup_line_context, line_context_to_comparison
+from k_machine.odds.service import (
+    build_matchup_line_context,
+    line_comparison_allowed_for_date,
+    line_context_to_comparison,
+)
 from k_machine.predict.service import predict_matchup
 from k_machine.runtime.sync import ensure_runtime_current
-from k_machine.slate.service import project_daily_slate
+from k_machine.slate.service import preview_daily_slate, project_daily_slate
 from k_machine.tuning.specs import (
+    default_model_params,
+    delete_spec,
     list_saved_specs,
     load_spec,
     normalize_feature_selection,
+    normalize_model_params,
     normalize_model_type,
     normalize_training_window,
+    rename_spec,
     save_active_spec,
     save_spec,
+    spec_exists,
+    spec_model_artifact_paths,
 )
 
 
 MODULE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = MODULE_DIR / "templates"
 STATIC_DIR = MODULE_DIR / "static"
+TEAM_PRIMARY_COLORS = {
+    "ATH": "#003831",
+    "ATL": "#CE1141",
+    "AZ": "#A71930",
+    "BAL": "#DF4601",
+    "BOS": "#BD3039",
+    "CHC": "#0E3386",
+    "CIN": "#C6011F",
+    "CLE": "#E31937",
+    "COL": "#33006F",
+    "CWS": "#27251F",
+    "DET": "#0C2340",
+    "HOU": "#EB6E1F",
+    "KC": "#004687",
+    "LAA": "#BA0021",
+    "LAD": "#005A9C",
+    "MIA": "#00A3E0",
+    "MIL": "#12284B",
+    "MIN": "#002B5C",
+    "NYM": "#002D72",
+    "NYY": "#132448",
+    "PHI": "#E81828",
+    "PIT": "#FDB827",
+    "SD": "#2F241D",
+    "SEA": "#005C5C",
+    "SF": "#FD5A1E",
+    "STL": "#C41E3A",
+    "TB": "#092C5C",
+    "TEX": "#003278",
+    "TOR": "#134A8E",
+    "WSH": "#AB0003",
+}
 
 
 @dataclass
@@ -39,7 +84,7 @@ class AppState:
     starts: pd.DataFrame
     active_model: object
     active_metadata: dict
-    active_model_type: str
+    active_spec_name: str
     pitchers: list[str]
     teams: list[str]
     source_max_date: pd.Timestamp
@@ -49,17 +94,17 @@ class AppState:
 
 def load_app_state() -> AppState:
     active_spec = load_spec()
-    active_model_type = normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE))
-    sync_result = ensure_runtime_current(requested_model_types=[active_model_type])
+    active_spec_name = str(active_spec.get("name", "active"))
+    sync_result = ensure_runtime_current(requested_spec_names=[active_spec_name])
     starts = sync_result.starts
-    active_model, active_metadata = sync_result.models[active_model_type]
+    active_model, active_metadata = sync_result.models[active_spec_name]
     pitchers = sorted(starts["player_name"].dropna().unique().tolist())
     teams = sorted(starts["batting_team"].dropna().unique().tolist())
     return AppState(
         starts=starts,
         active_model=active_model,
         active_metadata=active_metadata,
-        active_model_type=active_model_type,
+        active_spec_name=active_spec_name,
         pitchers=pitchers,
         teams=teams,
         source_max_date=starts["game_date"].max(),
@@ -75,10 +120,88 @@ def create_app() -> Flask:
         static_folder=str(STATIC_DIR),
     )
     app_state = load_app_state()
+    app.add_template_filter(human_date, "human_date")
+
+    def build_tuner_form(
+        *,
+        selected_features: list[str],
+        training_window: str,
+        model_type: str,
+        spec_name: str,
+        overwrite_existing: bool,
+        load_spec_name: str,
+        model_params: dict[str, object] | None = None,
+    ) -> dict:
+        model_params_by_type = {
+            model_name: default_model_params(model_name)
+            for model_name in MODEL_CATALOG
+        }
+        model_params_by_type[model_type] = normalize_model_params(model_type, model_params)
+        return {
+            "selected_features": selected_features,
+            "training_window": training_window,
+            "model_type": model_type,
+            "model_params_by_type": model_params_by_type,
+            "spec_name": spec_name,
+            "overwrite_existing": overwrite_existing,
+            "load_spec_name": load_spec_name,
+        }
+
+    def parse_model_params_from_request(model_type: str) -> dict[str, object]:
+        raw_params: dict[str, object] = {}
+        for field in MODEL_HYPERPARAMETER_CATALOG.get(model_type, {}).get("fields", []):
+            field_name = str(field["name"])
+            form_key = f"model_param__{model_type}__{field_name}"
+            raw_params[field_name] = request.form.get(form_key, "")
+        return normalize_model_params(model_type, raw_params)
+
+    def current_saved_specs() -> list[dict]:
+        return list_saved_specs()
+
+    def saved_spec_lookup(saved_specs: list[dict] | None = None) -> dict[str, dict]:
+        specs = saved_specs if saved_specs is not None else current_saved_specs()
+        return {str(spec["name"]): spec for spec in specs}
+
+    def normalize_selected_spec_names(
+        spec_names: list[str] | None,
+        *,
+        fallback: list[str] | None = None,
+    ) -> list[str]:
+        resolved: list[str] = []
+        for raw_name in spec_names or []:
+            candidate = raw_name.strip()
+            if not candidate:
+                continue
+            try:
+                resolved.append(str(load_spec(candidate).get("name", candidate)))
+            except FileNotFoundError:
+                continue
+        if resolved:
+            return list(dict.fromkeys(resolved))
+        if fallback:
+            return list(dict.fromkeys(fallback))
+        return [str(load_spec().get("name", "active"))]
+
+    def copy_spec_artifacts(source_spec_name: str, target_spec_name: str, model_type: str) -> bool:
+        source_model_path, source_metadata_path = spec_model_artifact_paths(source_spec_name, model_type)
+        if not source_model_path.exists() or not source_metadata_path.exists():
+            return False
+        target_model_path, target_metadata_path = spec_model_artifact_paths(target_spec_name, model_type)
+        target_model_path.parent.mkdir(parents=True, exist_ok=True)
+        target_metadata_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_model_path, target_model_path)
+        metadata = json.loads(source_metadata_path.read_text(encoding="ascii"))
+        metadata["spec_name"] = target_spec_name
+        metadata["model_name"] = target_model_path.stem
+        target_metadata_path.write_text(json.dumps(metadata, indent=2), encoding="ascii")
+        return True
 
     def base_context() -> dict:
         active_spec = load_spec()
         active_model_type = normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE))
+        active_spec_name = str(active_spec.get("name", "active"))
+        saved_specs = current_saved_specs()
+        selected_spec_names = [active_spec_name]
         return {
             "pitchers": app_state.pitchers,
             "teams": app_state.teams,
@@ -97,27 +220,39 @@ def create_app() -> Flask:
                 "home_start": "home",
                 "compare_to_line": False,
                 "developer_mode": False,
-                "selected_model_types": [active_model_type],
+                "selected_spec_names": selected_spec_names,
             },
             "slate_form": {
                 "game_date": pd.Timestamp.today().strftime("%Y-%m-%d"),
                 "compare_to_line": False,
-                "selected_model_types": [active_model_type],
+                "selected_spec_names": selected_spec_names,
             },
             "slate_result": None,
+            "slate_preview": None,
+            "slate_preview_exact": False,
+            "slate_preview_show_banner": True,
             "feature_catalog": app_state.feature_catalog,
             "training_windows": TRAINING_WINDOW_PRESETS,
             "model_catalog": MODEL_CATALOG,
-            "saved_specs": list_saved_specs(),
+            "model_hyperparameter_catalog": MODEL_HYPERPARAMETER_CATALOG,
+            "saved_specs": saved_specs,
+            "saved_spec_lookup": saved_spec_lookup(saved_specs),
+            "active_spec_name": app_state.active_spec_name,
+            "team_colors": TEAM_PRIMARY_COLORS,
             "tuner_result": None,
             "tuner_message": None,
-            "tuner_form": {
-                "selected_features": active_spec.get("features", []),
-                "training_window": active_spec.get("training_window", "all_available"),
-                "model_type": active_model_type,
-                "spec_name": "",
-                "overwrite_existing": False,
-                "load_spec_name": active_spec.get("name", "active"),
+            "tuner_form": build_tuner_form(
+                selected_features=active_spec.get("features", []),
+                training_window=active_spec.get("training_window", "all_available"),
+                model_type=active_model_type,
+                model_params=active_spec.get("model_params", {}),
+                spec_name="",
+                overwrite_existing=False,
+                load_spec_name=active_spec.get("name", "active"),
+            ),
+            "spec_manager_form": {
+                "rename_from": active_spec_name,
+                "rename_to": "",
             },
         }
 
@@ -128,21 +263,82 @@ def create_app() -> Flask:
 
     def render_tuner(context: dict) -> str:
         payload = dict(context)
-        payload["active_page"] = "tuner"
+        payload["active_page"] = "model_tuner"
         return render_template("tuner.html", **payload)
+
+    def render_slate(context: dict) -> str:
+        payload = dict(context)
+        payload["active_page"] = "slate"
+        return render_template("slate.html", **payload)
+
+    def _annotate_preview_navigation(preview: dict) -> dict:
+        display_date_value = preview.get("display_date") or preview.get("selected_date") or preview.get("requested_date")
+        if display_date_value:
+            display_date = pd.to_datetime(display_date_value)
+            preview["display_date"] = display_date.strftime("%Y-%m-%d")
+            preview["previous_date"] = (display_date - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+            preview["next_date"] = (display_date + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        else:
+            preview["previous_date"] = None
+            preview["next_date"] = None
+        return preview
+
+    def populate_slate_preview(context: dict, game_date: str, *, exact_preview: bool) -> dict:
+        preview = preview_daily_slate(
+            pd.to_datetime(game_date),
+            search_upcoming=not exact_preview,
+        )
+        context["slate_preview"] = _annotate_preview_navigation(preview)
+        context["slate_preview_exact"] = exact_preview
+        context["slate_preview_show_banner"] = not exact_preview
+        return context["slate_preview"]
+
+    def slate_context_from_request(context: dict) -> tuple[dict, str, bool]:
+        selected_spec_names = normalize_selected_spec_names(
+            request.args.getlist("slate_spec_names"),
+            fallback=context["slate_form"]["selected_spec_names"],
+        )
+        compare_to_line = request.args.get("slate_compare_to_line") in {"1", "true", "on"}
+        prediction_date = request.args.get("game_date", context["slate_form"]["game_date"]).strip()
+        preview_date = request.args.get("preview_date", context["today"]).strip()
+        exact_preview = request.args.get("exact_preview") == "1"
+        slate_form = {
+            "game_date": prediction_date,
+            "compare_to_line": compare_to_line,
+            "selected_spec_names": list(dict.fromkeys(selected_spec_names)),
+        }
+        context["slate_form"] = slate_form
+        return slate_form, preview_date, exact_preview
 
     @app.get("/")
     def index() -> str:
         return render_home(base_context())
 
-    @app.get("/tuner")
-    def feature_tuner_page() -> str:
+    @app.get("/slate")
+    def slate_page() -> str:
+        context = base_context()
+        try:
+            slate_form, preview_date, exact_preview = slate_context_from_request(context)
+            populate_slate_preview(context, preview_date, exact_preview=exact_preview)
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_slate(context)
+
+    @app.get("/model-tuner")
+    def model_tuner_page() -> str:
         return render_tuner(base_context())
+
+    @app.get("/tuner")
+    def legacy_model_tuner_page() -> str:
+        return redirect(url_for("model_tuner_page"))
 
     @app.post("/predict")
     def predict() -> str:
         context = base_context()
-        selected_model_types = request.form.getlist("model_types") or context["form"]["selected_model_types"]
+        selected_spec_names = normalize_selected_spec_names(
+            request.form.getlist("spec_names"),
+            fallback=context["form"]["selected_spec_names"],
+        )
         form = {
             "pitcher": request.form.get("pitcher", "").strip(),
             "team": request.form.get("team", "").strip().upper(),
@@ -150,24 +346,26 @@ def create_app() -> Flask:
             "home_start": request.form.get("home_start", "home"),
             "compare_to_line": request.form.get("compare_to_line") == "on",
             "developer_mode": request.form.get("developer_mode") == "on",
-            "selected_model_types": [normalize_model_type(model_type) for model_type in selected_model_types],
+            "selected_spec_names": list(dict.fromkeys(selected_spec_names)),
         }
         context["form"] = form
 
         try:
             cutoff_date = pd.to_datetime(form["cutoff_date"])
+            compare_to_line = form["compare_to_line"] and line_comparison_allowed_for_date(cutoff_date)
+            context["form"]["compare_to_line"] = compare_to_line
             if cutoff_date > app_state.source_max_date:
                 context["warning"] = (
-                    f"The selected cutoff {cutoff_date.date()} is later than the latest local "
-                    f"data point {app_state.source_max_date.date()}. The prediction uses the "
+                    f"The selected cutoff {human_date(cutoff_date)} is later than the latest local "
+                    f"data point {human_date(app_state.source_max_date)}. The prediction uses the "
                     "most recent data currently cached."
                 )
 
-            sync_result = ensure_runtime_current(requested_model_types=form["selected_model_types"])
+            sync_result = ensure_runtime_current(requested_spec_names=form["selected_spec_names"])
             context["sync_message"] = sync_result.message
             results: list[dict] = []
             line_context = None
-            if form["compare_to_line"]:
+            if compare_to_line:
                 line_context = build_matchup_line_context(
                     starts=sync_result.starts,
                     pitcher=form["pitcher"],
@@ -176,8 +374,8 @@ def create_app() -> Flask:
                     home_start=bool(1 if form["home_start"] == "home" else 0),
                     refresh_live=pd.to_datetime(cutoff_date).normalize() >= pd.Timestamp.today().normalize(),
                 )
-            for model_type in form["selected_model_types"]:
-                model, metadata = sync_result.models[model_type]
+            for spec_name in form["selected_spec_names"]:
+                model, metadata = sync_result.models[spec_name]
                 prediction = predict_matchup(
                     starts=sync_result.starts,
                     model=model,
@@ -188,9 +386,10 @@ def create_app() -> Flask:
                     home_start=1 if form["home_start"] == "home" else 0,
                 )
                 prediction["developer_mode"] = form["developer_mode"]
-                prediction["model_type"] = model_type
-                prediction["model_label"] = MODEL_CATALOG[model_type]["label"]
-                if form["compare_to_line"]:
+                prediction["spec_name"] = spec_name
+                prediction["model_type"] = metadata.get("model_type", DEFAULT_MODEL_TYPE)
+                prediction["model_label"] = MODEL_CATALOG[prediction["model_type"]]["label"]
+                if compare_to_line:
                     prediction["line_comparison"] = line_context_to_comparison(
                         line_context=line_context or {},
                         predicted_strikeouts=float(prediction["predicted_strikeouts"]),
@@ -207,66 +406,104 @@ def create_app() -> Flask:
     @app.post("/slate")
     def slate() -> str:
         context = base_context()
-        selected_model_types = request.form.getlist("slate_model_types") or context["slate_form"]["selected_model_types"]
+        slate_action = request.form.get("slate_action", "custom")
+        selected_spec_names = normalize_selected_spec_names(
+            request.form.getlist("slate_spec_names"),
+            fallback=context["slate_form"]["selected_spec_names"],
+        )
+        prediction_date = request.form.get("game_date", context["today"]).strip()
+        preview_date = request.form.get("preview_date", context["today"]).strip()
+        preview_exact = request.form.get("preview_exact") == "1"
         slate_form = {
-            "game_date": request.form.get("game_date", context["today"]).strip(),
+            "game_date": prediction_date,
             "compare_to_line": request.form.get("slate_compare_to_line") == "on",
-            "selected_model_types": [normalize_model_type(model_type) for model_type in selected_model_types],
+            "selected_spec_names": list(dict.fromkeys(selected_spec_names)),
         }
         context["slate_form"] = slate_form
 
         try:
-            selected_date = pd.to_datetime(slate_form["game_date"])
-            if selected_date - pd.Timedelta(days=1) > app_state.source_max_date:
-                context["slate_warning"] = (
-                    f"The automatic cutoff for this slate is {(selected_date - pd.Timedelta(days=1)).date()}, "
-                    f"but the latest local training data point is {app_state.source_max_date.date()}. "
-                    "Any projections will use the latest local data currently cached."
+            populate_slate_preview(context, preview_date, exact_preview=preview_exact)
+            if slate_action == "preview_analyze":
+                selected_date = pd.to_datetime(request.form.get("analysis_game_date", preview_date))
+                requested_spec_names = [app_state.active_spec_name]
+                compare_to_line = line_comparison_allowed_for_date(selected_date)
+            else:
+                selected_date = pd.to_datetime(slate_form["game_date"])
+                requested_spec_names = slate_form["selected_spec_names"]
+                compare_to_line = (
+                    slate_form["compare_to_line"]
+                    and line_comparison_allowed_for_date(selected_date)
                 )
+                context["slate_form"]["compare_to_line"] = compare_to_line
 
-            sync_result = ensure_runtime_current(requested_model_types=slate_form["selected_model_types"])
+            sync_result = ensure_runtime_current(requested_spec_names=requested_spec_names)
             context["sync_message"] = sync_result.message
-            context["slate_result"] = project_daily_slate(
+            slate_result = project_daily_slate(
                 starts=sync_result.starts,
                 model_bundles=sync_result.models,
-                selected_model_types=slate_form["selected_model_types"],
+                selected_spec_names=requested_spec_names,
                 game_date=selected_date,
-                compare_to_line=slate_form["compare_to_line"],
+                compare_to_line=compare_to_line,
+                search_upcoming=False,
             )
+            context["slate_result"] = slate_result
+            if slate_result.get("selected_date"):
+                actual_selected_date = pd.to_datetime(slate_result["selected_date"])
+                if actual_selected_date - pd.Timedelta(days=1) > app_state.source_max_date:
+                    context["slate_warning"] = (
+                        f"The automatic cutoff for this slate is "
+                        f"{human_date(actual_selected_date - pd.Timedelta(days=1))}, "
+                        f"but the latest local training data point is {human_date(app_state.source_max_date)}. "
+                        "Any projections will use the latest local data currently cached."
+                    )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
 
-        return render_home(context)
+        return render_slate(context)
 
     @app.post("/feature-tuner/train")
-    def feature_tuner_train() -> str:
+    @app.post("/model-tuner/train")
+    def model_tuner_train() -> str:
         context = base_context()
         try:
             selected_features = normalize_feature_selection(request.form.getlist("features"))
             training_window = normalize_training_window(request.form.get("training_window"))
             model_type = normalize_model_type(request.form.get("model_type"))
-            context["tuner_form"] = {
-                "selected_features": selected_features,
-                "training_window": training_window,
-                "model_type": model_type,
-                "spec_name": request.form.get("spec_name", "").strip(),
-                "overwrite_existing": request.form.get("overwrite_existing") == "on",
-                "load_spec_name": request.form.get("load_spec_name", "active"),
-            }
+            model_params = parse_model_params_from_request(model_type)
+            named_spec = request.form.get("spec_name", "").strip()
+            if named_spec.casefold() == "active":
+                named_spec = ""
+            overwrite_existing = request.form.get("overwrite_existing") == "on"
+            if named_spec and spec_exists(named_spec) and not overwrite_existing:
+                raise FileExistsError(
+                    f"Feature spec '{named_spec}' already exists. Enable overwrite to replace it."
+                )
+            context["tuner_form"] = build_tuner_form(
+                selected_features=selected_features,
+                training_window=training_window,
+                model_type=model_type,
+                model_params=model_params,
+                spec_name=named_spec,
+                overwrite_existing=overwrite_existing,
+                load_spec_name=request.form.get("load_spec_name", "active"),
+            )
             trained_model, metrics = train_feature_model(
                 starts=app_state.starts,
                 selected_features=selected_features,
                 training_cutoff=app_state.source_max_date,
                 training_window=training_window,
                 model_type=model_type,
+                model_params=model_params,
                 test_fraction=0.2,
             )
-            model_path, metadata_path = model_artifact_paths(model_type)
+            model_path, metadata_path = spec_model_artifact_paths("active", model_type)
             save_trained_model(
                 model=trained_model,
                 selected_features=selected_features,
                 training_window=training_window,
                 model_type=model_type,
+                spec_name="active",
+                model_params=model_params,
                 metrics=metrics,
                 model_path=model_path,
                 metadata_path=metadata_path,
@@ -275,95 +512,203 @@ def create_app() -> Flask:
                 selected_features,
                 training_window=training_window,
                 model_type=model_type,
+                model_params=model_params,
                 metrics=metrics,
             )
+            if named_spec:
+                save_spec(
+                    name=named_spec,
+                    features=selected_features,
+                    training_window=training_window,
+                    model_type=model_type,
+                    model_params=model_params,
+                    overwrite=overwrite_existing,
+                    metrics=metrics,
+                    notes="Saved from the model tuner.",
+                )
+                named_model_path, named_metadata_path = spec_model_artifact_paths(named_spec, model_type)
+                save_trained_model(
+                    model=trained_model,
+                    selected_features=selected_features,
+                    training_window=training_window,
+                    model_type=model_type,
+                    spec_name=named_spec,
+                    model_params=model_params,
+                    metrics=metrics,
+                    model_path=named_model_path,
+                    metadata_path=named_metadata_path,
+                )
             app_state.active_model = trained_model
             app_state.active_metadata = {
                 "model_name": model_path.stem,
+                "spec_name": "active",
                 "model_type": model_type,
+                "model_params": model_params,
                 "target": "strikeouts",
                 "features": selected_features,
                 "training_window": training_window,
                 "metrics": metrics,
             }
-            app_state.active_model_type = model_type
-            context["saved_specs"] = list_saved_specs()
+            app_state.active_spec_name = "active"
+            context["saved_specs"] = current_saved_specs()
+            context["saved_spec_lookup"] = saved_spec_lookup(context["saved_specs"])
+            context["tuner_form"] = build_tuner_form(
+                selected_features=selected_features,
+                training_window=training_window,
+                model_type=model_type,
+                model_params=model_params,
+                spec_name="",
+                overwrite_existing=False,
+                load_spec_name=named_spec or "active",
+            )
             context["tuner_result"] = {
                 "features": selected_features,
                 "training_window": training_window,
                 "model_type": model_type,
+                "model_params": model_params,
                 "metrics": metrics,
             }
             context["tuner_message"] = (
-                "Model trained with the selected feature set and time split, saved as the active spec, "
-                "and persisted for this model type."
+                "Model trained with the selected feature set and advanced settings, saved as the active spec, "
+                + (f"and persisted to '{named_spec}' as well." if named_spec else "and ready for prediction.")
             )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_tuner(context)
 
     @app.post("/feature-tuner/save")
-    def feature_tuner_save() -> str:
+    @app.post("/model-tuner/save")
+    def model_tuner_save() -> str:
         context = base_context()
         try:
             selected_features = normalize_feature_selection(request.form.getlist("features"))
             training_window = normalize_training_window(request.form.get("training_window"))
             model_type = normalize_model_type(request.form.get("model_type"))
+            model_params = parse_model_params_from_request(model_type)
             spec_name = request.form.get("spec_name", "").strip()
+            if spec_name.casefold() == "active":
+                raise ValueError("Use training without a version name to update the active spec.")
             overwrite_existing = request.form.get("overwrite_existing") == "on"
-            context["tuner_form"] = {
-                "selected_features": selected_features,
-                "training_window": training_window,
-                "model_type": model_type,
-                "spec_name": spec_name,
-                "overwrite_existing": overwrite_existing,
-                "load_spec_name": request.form.get("load_spec_name", "active"),
-            }
+            context["tuner_form"] = build_tuner_form(
+                selected_features=selected_features,
+                training_window=training_window,
+                model_type=model_type,
+                model_params=model_params,
+                spec_name=spec_name,
+                overwrite_existing=overwrite_existing,
+                load_spec_name=request.form.get("load_spec_name", "active"),
+            )
             active_spec = load_spec()
             active_metrics = (
                 active_spec.get("metrics")
                 if active_spec.get("features") == selected_features
                 and active_spec.get("training_window", "all_available") == training_window
                 and active_spec.get("model_type", DEFAULT_MODEL_TYPE) == model_type
+                and active_spec.get("model_params", default_model_params(model_type)) == model_params
                 else None
-            )
-            save_active_spec(
-                selected_features,
-                training_window=training_window,
-                model_type=model_type,
-                metrics=active_metrics,
             )
             saved_path = save_spec(
                 name=spec_name,
                 features=selected_features,
                 training_window=training_window,
                 model_type=model_type,
+                model_params=model_params,
                 overwrite=overwrite_existing,
                 metrics=active_metrics,
-                notes="Saved from the feature tuner.",
+                notes="Saved from the model tuner.",
             )
-            context["saved_specs"] = list_saved_specs()
-            context["tuner_message"] = f"Saved feature spec to {saved_path.name}."
+            copied_artifacts = False
+            if active_metrics is not None:
+                copied_artifacts = copy_spec_artifacts("active", saved_path.stem, model_type)
+            context["saved_specs"] = current_saved_specs()
+            context["saved_spec_lookup"] = saved_spec_lookup(context["saved_specs"])
+            context["tuner_form"] = build_tuner_form(
+                selected_features=selected_features,
+                training_window=training_window,
+                model_type=model_type,
+                model_params=model_params,
+                spec_name="",
+                overwrite_existing=False,
+                load_spec_name=saved_path.stem,
+            )
+            context["tuner_message"] = (
+                f"Saved model spec to {saved_path.name}. "
+                + (
+                    "A matching trained artifact was copied from the active spec, so it is immediately usable in predictions."
+                    if copied_artifacts
+                    else "It will be trained automatically the first time you run predictions with that spec if no current artifact exists yet."
+                )
+            )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_tuner(context)
 
     @app.post("/feature-tuner/load")
-    def feature_tuner_load() -> str:
+    @app.post("/model-tuner/load")
+    def model_tuner_load() -> str:
         context = base_context()
         try:
             spec_name = request.form.get("load_spec_name", "active").strip()
             loaded_spec = load_spec(spec_name)
-            context["saved_specs"] = list_saved_specs()
-            context["tuner_form"] = {
-                "selected_features": loaded_spec.get("features", []),
-                "training_window": loaded_spec.get("training_window", "all_available"),
-                "model_type": loaded_spec.get("model_type", DEFAULT_MODEL_TYPE),
-                "spec_name": spec_name if spec_name != "active" else "",
-                "overwrite_existing": False,
-                "load_spec_name": loaded_spec.get("name", spec_name),
+            context["saved_specs"] = current_saved_specs()
+            loaded_model_type = loaded_spec.get("model_type", DEFAULT_MODEL_TYPE)
+            context["tuner_form"] = build_tuner_form(
+                selected_features=loaded_spec.get("features", []),
+                training_window=loaded_spec.get("training_window", "all_available"),
+                model_type=loaded_model_type,
+                model_params=loaded_spec.get("model_params", default_model_params(loaded_model_type)),
+                spec_name=spec_name if spec_name != "active" else "",
+                overwrite_existing=False,
+                load_spec_name=loaded_spec.get("name", spec_name),
+            )
+            context["spec_manager_form"] = {
+                "rename_from": loaded_spec.get("name", spec_name),
+                "rename_to": "",
             }
-            context["tuner_message"] = f"Loaded feature spec '{loaded_spec.get('name', spec_name)}'."
+            context["tuner_message"] = f"Loaded model spec '{loaded_spec.get('name', spec_name)}'."
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_tuner(context)
+
+    @app.post("/model-tuner/rename")
+    def model_tuner_rename() -> str:
+        context = base_context()
+        try:
+            current_name = request.form.get("rename_from", "").strip()
+            new_name = request.form.get("rename_to", "").strip()
+            overwrite_existing = request.form.get("rename_overwrite_existing") == "on"
+            renamed_path = rename_spec(current_name, new_name, overwrite=overwrite_existing)
+            context["saved_specs"] = current_saved_specs()
+            context["saved_spec_lookup"] = saved_spec_lookup(context["saved_specs"])
+            renamed_spec = load_spec(renamed_path.stem)
+            renamed_model_type = renamed_spec.get("model_type", DEFAULT_MODEL_TYPE)
+            context["tuner_form"] = build_tuner_form(
+                selected_features=renamed_spec.get("features", []),
+                training_window=renamed_spec.get("training_window", "all_available"),
+                model_type=renamed_model_type,
+                model_params=renamed_spec.get("model_params", default_model_params(renamed_model_type)),
+                spec_name=renamed_path.stem,
+                overwrite_existing=False,
+                load_spec_name=renamed_path.stem,
+            )
+            context["spec_manager_form"] = {
+                "rename_from": renamed_path.stem,
+                "rename_to": "",
+            }
+            context["tuner_message"] = f"Renamed spec '{current_name}' to '{renamed_path.stem}'."
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_tuner(context)
+
+    @app.post("/model-tuner/delete")
+    def model_tuner_delete() -> str:
+        context = base_context()
+        try:
+            spec_name = request.form.get("delete_spec_name", "").strip()
+            delete_spec(spec_name)
+            context["saved_specs"] = current_saved_specs()
+            context["saved_spec_lookup"] = saved_spec_lookup(context["saved_specs"])
+            context["tuner_message"] = f"Deleted spec '{spec_name}'."
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_tuner(context)

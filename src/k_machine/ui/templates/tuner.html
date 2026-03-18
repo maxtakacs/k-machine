@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 
-{% block title %}K-Machine Feature Tuner{% endblock %}
+{% block title %}K-Machine Model Tuner{% endblock %}
 
 {% block body %}
 <main class="page-shell single-column">
   <section class="hero-panel compact-hero">
-    <p class="eyebrow">Feature Tuner</p>
-    <h1>Train and version custom feature sets.</h1>
+    <p class="eyebrow">Model Tuner</p>
+    <h1>Train and version custom model sets.</h1>
     <p class="hero-copy">
-      Choose grouped features, train a model with an automatic 80/20 split, review the metrics,
-      and save the selection as its own spec file.
+      Choose grouped features, tune the model hyperparameters, train with an automatic 80/20 split,
+      review the metrics, and save the configuration as its own spec file.
     </p>
     <div class="meta-strip">
       <div>
@@ -18,19 +18,19 @@
       </div>
       <div>
         <span class="meta-label">Latest local data</span>
-        <strong>{{ source_max_date }}</strong>
+        <strong>{{ source_max_date|human_date }}</strong>
       </div>
     </div>
   </section>
 
   <section class="app-panel wide-panel">
     {% if sync_message %}
-    <section class="sync-banner sync-banner-current" data-sync-banner>
+    <section class="sync-banner sync-banner-current" data-banner data-sync-banner="auto-refresh">
       <div class="sync-banner-copy">
         <strong>Auto refresh</strong>
         <p data-sync-banner-text>Selected model set is up to date.</p>
       </div>
-      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-sync-banner-close>
+      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-banner-close>
         <span aria-hidden="true">&times;</span>
       </button>
     </section>
@@ -38,7 +38,7 @@
 
     {% if error %}
     <section class="message error">
-      <strong>Tuner error</strong>
+      <strong>Model tuner error</strong>
       <p>{{ error }}</p>
     </section>
     {% endif %}
@@ -47,15 +47,15 @@
       <div class="block-header">
         <div>
           <p class="eyebrow">Configuration</p>
-          <h2>Select features and train a version.</h2>
+          <h2>Select features, tune the model, and train a version.</h2>
         </div>
         <p class="block-copy">
-          The active feature set is auto-saved whenever you train it. Named versions are stored as
-          standalone files in the project.
+          The active model spec is auto-saved whenever you train it. Named versions are stored as
+          standalone files in the project with both the feature set and the selected hyperparameters.
         </p>
       </div>
 
-      <form class="tuner-form" method="post">
+      <form class="tuner-form" method="post" data-model-tuner-form>
         <div class="tuner-toolbar">
           <label>
             <span>Version Name</span>
@@ -69,7 +69,7 @@
 
           <label>
             <span>Model Type</span>
-            <select name="model_type">
+            <select name="model_type" data-model-type-select>
               {% for model_name, model_meta in model_catalog.items() %}
               <option value="{{ model_name }}" {% if tuner_form.model_type == model_name %}selected{% endif %}>
                 {{ model_meta.label }}
@@ -95,6 +95,40 @@
           </label>
         </div>
 
+        <details class="advanced-panel" open>
+          <summary>Advanced hyperparameter settings</summary>
+          <div class="advanced-panel-body">
+            {% for model_name, hyperparameter_meta in model_hyperparameter_catalog.items() %}
+            <section
+              class="model-parameter-group"
+              data-model-params-section="{{ model_name }}"
+              {% if tuner_form.model_type != model_name %}hidden{% endif %}
+            >
+              <div class="model-parameter-header">
+                <h3>{{ hyperparameter_meta.label }}</h3>
+                <p>{{ hyperparameter_meta.summary }}</p>
+              </div>
+              <div class="model-parameter-grid">
+                {% for field in hyperparameter_meta.fields %}
+                {% set field_value = tuner_form.model_params_by_type[model_name][field.name] %}
+                <label>
+                  <span>{{ field.label }}</span>
+                  <input
+                    type="{{ field.input }}"
+                    name="model_param__{{ model_name }}__{{ field.name }}"
+                    value="{{ '' if field_value is none else field_value }}"
+                    {% if field.step is defined %}step="{{ field.step }}"{% endif %}
+                    {% if field.placeholder is defined %}placeholder="{{ field.placeholder }}"{% endif %}
+                  >
+                  <small>{{ field.description }}</small>
+                </label>
+                {% endfor %}
+              </div>
+            </section>
+            {% endfor %}
+          </div>
+        </details>
+
         <div class="feature-groups">
           {% for group_name, features in feature_catalog.items() %}
           <details class="feature-group" open>
@@ -113,18 +147,18 @@
         </div>
 
         <div class="tuner-actions">
-          <button formaction="{{ url_for('feature_tuner_train') }}" type="submit">Train Feature Set</button>
-          <button class="secondary-button" formaction="{{ url_for('feature_tuner_save') }}" type="submit">Save Version</button>
+          <button formaction="{{ url_for('model_tuner_train') }}" type="submit">Train Model Set</button>
+          <button class="secondary-button" formaction="{{ url_for('model_tuner_save') }}" type="submit">Save Version</button>
         </div>
       </form>
 
-      <form class="load-form" method="post" action="{{ url_for('feature_tuner_load') }}">
+      <form class="load-form" method="post" action="{{ url_for('model_tuner_load') }}">
         <label>
-          <span>Load Saved Version</span>
+          <span>Load Saved Spec</span>
           <select name="load_spec_name">
             {% for spec in saved_specs %}
             <option value="{{ spec.name }}" {% if tuner_form.load_spec_name == spec.name %}selected{% endif %}>
-              {{ spec.name }} ({{ spec.feature_count }} features)
+              {{ spec.name }} ({{ spec.feature_count }} features, {{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type }})
             </option>
             {% endfor %}
           </select>
@@ -134,7 +168,7 @@
 
       {% if tuner_message %}
       <section class="message">
-        <strong>Feature tuner</strong>
+        <strong>Model tuner</strong>
         <p>{{ tuner_message }}</p>
       </section>
       {% endif %}
@@ -183,9 +217,84 @@
               {% endif %}
             </ul>
           </article>
+          <article>
+            <p class="summary-label">Hyperparameters</p>
+            <ul>
+              {% for param_name, param_value in tuner_result.model_params.items() %}
+              <li>{{ param_name }}: {{ param_value }}</li>
+              {% endfor %}
+            </ul>
+          </article>
         </div>
       </section>
       {% endif %}
+
+      <section class="spec-library">
+        <div class="block-header spec-library-header">
+          <div>
+            <p class="eyebrow">Saved Specs</p>
+            <h2>Manage saved model specs.</h2>
+          </div>
+          <p class="block-copy">
+            Every saved spec stores its model type, selected features, and hyperparameters together,
+            and any trained artifact linked to that spec is used directly in prediction flows.
+          </p>
+        </div>
+
+        <div class="table-shell">
+          <table class="slate-table spec-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Model</th>
+                <th>Window</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for spec in saved_specs %}
+              <tr>
+                <td>
+                  <strong>{{ spec.name }}</strong>
+                  <div class="table-subtext">{{ spec.feature_count }} features{% if spec.notes %} · {{ spec.notes }}{% endif %}</div>
+                </td>
+                <td>
+                  <div>{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type }}</div>
+                  <div class="table-subtext">
+                    {% for param_name, param_value in spec.model_params.items() %}
+                    {{ param_name }}={{ param_value }}{% if not loop.last %}, {% endif %}
+                    {% endfor %}
+                  </div>
+                </td>
+                <td>{{ training_windows[spec.training_window].label if spec.training_window in training_windows else spec.training_window }}</td>
+                <td>
+                  {% if spec.is_active %}<div>Active spec</div>{% endif %}
+                  <div class="table-subtext">{{ "Trained artifact ready" if spec.has_trained_model else "Will train on first use" }}</div>
+                </td>
+                <td class="spec-actions-cell">
+                  <form method="post" action="{{ url_for('model_tuner_load') }}" class="spec-action-form">
+                    <input type="hidden" name="load_spec_name" value="{{ spec.name }}">
+                    <button class="secondary-button" type="submit">Edit</button>
+                  </form>
+                  {% if not spec.is_active %}
+                  <form method="post" action="{{ url_for('model_tuner_rename') }}" class="spec-action-form spec-rename-form">
+                    <input type="hidden" name="rename_from" value="{{ spec.name }}">
+                    <input type="text" name="rename_to" value="{{ spec.name }}" aria-label="Rename {{ spec.name }}">
+                    <button class="secondary-button" type="submit">Rename</button>
+                  </form>
+                  <form method="post" action="{{ url_for('model_tuner_delete') }}" class="spec-action-form">
+                    <input type="hidden" name="delete_spec_name" value="{{ spec.name }}">
+                    <button class="secondary-button destructive-button" type="submit">Delete</button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </section>
 </main>

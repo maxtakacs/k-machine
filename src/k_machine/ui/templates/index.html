@@ -10,18 +10,19 @@
         <p class="eyebrow">MLB Strikeout Workbench</p>
         <h1>Predict Starting Pitcher K's.</h1>
         <p class="hero-copy">
-          Pick one matchup or project an entire slate. The app uses the current trained model and
-          defaults to the latest local dataset available in the workspace.
+          Pick one matchup here, or open the dedicated slate page to auto-load the next eligible
+          MLB board before running projections. Predictions run against the saved model specs you
+          select here and default to the latest local dataset available in the workspace.
         </p>
       </div>
       <div class="meta-strip hero-meta">
         <div>
           <span class="meta-label">Default cutoff</span>
-          <strong>{{ today }}</strong>
+          <strong>{{ today|human_date }}</strong>
         </div>
         <div>
           <span class="meta-label">Latest local data</span>
-          <strong>{{ source_max_date }}</strong>
+          <strong>{{ source_max_date|human_date }}</strong>
         </div>
       </div>
     </div>
@@ -29,12 +30,12 @@
 
   <section class="app-panel">
     {% if sync_message %}
-    <section class="sync-banner sync-banner-current" data-sync-banner>
+    <section class="sync-banner sync-banner-current" data-banner data-sync-banner="auto-refresh">
       <div class="sync-banner-copy">
         <strong>Auto refresh</strong>
         <p data-sync-banner-text>Selected model set is up to date.</p>
       </div>
-      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-sync-banner-close>
+      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-banner-close>
         <span aria-hidden="true">&times;</span>
       </button>
     </section>
@@ -81,12 +82,15 @@
           </select>
         </label>
 
-        <fieldset class="checkbox-group">
-          <legend>Models</legend>
-          {% for model_name, model_meta in model_catalog.items() %}
+        <fieldset class="checkbox-group spec-checkbox-group">
+          <legend>Saved Specs</legend>
+          {% for spec in saved_specs %}
           <label class="checkbox-row inline-checkbox">
-            <input type="checkbox" name="model_types" value="{{ model_name }}" {% if model_name in form.selected_model_types %}checked{% endif %}>
-            <span>{{ model_meta.label }}</span>
+            <input type="checkbox" name="spec_names" value="{{ spec.name }}" {% if spec.name in form.selected_spec_names %}checked{% endif %}>
+            <span>
+              {{ spec.name }}
+              <small>{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type }} · {{ spec.feature_count }} features{% if spec.is_active %} · active{% endif %}</small>
+            </span>
           </label>
           {% endfor %}
         </fieldset>
@@ -127,10 +131,11 @@
             <h2>{{ "%.2f"|format(item.predicted_strikeouts) }}</h2>
           </div>
           <div class="result-meta">
+            <p><span>Spec</span>{{ item.spec_name }}</p>
             <p><span>Model</span>{{ item.model_label }}</p>
             <p><span>Pitcher</span>{{ item.pitcher }}</p>
             <p><span>Opponent</span>{{ item.opponent_team }}</p>
-            <p><span>Cutoff</span>{{ item.cutoff_date }}</p>
+            <p><span>Cutoff</span>{{ item.cutoff_date|human_date }}</p>
           </div>
         </div>
 
@@ -218,143 +223,6 @@
         {% endif %}
       </section>
       {% endfor %}
-      {% endif %}
-    </div>
-
-    <div class="panel-block slate-block">
-      <div class="block-header">
-        <div>
-          <p class="eyebrow">Daily Slate</p>
-          <h2>Project every probable starter on one day.</h2>
-        </div>
-        <p class="block-copy">
-          The app automatically sets the prediction cutoff to the day before the selected slate.
-        </p>
-      </div>
-
-      <form class="slate-form" method="post" action="{{ url_for('slate') }}">
-        <label>
-          <span>Slate Date</span>
-          <input type="date" name="game_date" value="{{ slate_form.game_date }}" required>
-        </label>
-        <fieldset class="checkbox-group">
-          <legend>Models</legend>
-          {% for model_name, model_meta in model_catalog.items() %}
-          <label class="checkbox-row inline-checkbox">
-            <input type="checkbox" name="slate_model_types" value="{{ model_name }}" {% if model_name in slate_form.selected_model_types %}checked{% endif %}>
-            <span>{{ model_meta.label }}</span>
-          </label>
-          {% endfor %}
-        </fieldset>
-        <label class="checkbox-row">
-          <input type="checkbox" name="slate_compare_to_line" {% if slate_form.compare_to_line %}checked{% endif %}>
-          <span>Compare to strikeout lines</span>
-        </label>
-        <button type="submit">Load Slate And Project</button>
-      </form>
-
-      {% if slate_warning %}
-      <section class="message warning">
-        <strong>Slate warning</strong>
-        <p>{{ slate_warning }}</p>
-      </section>
-      {% endif %}
-
-      {% if slate_result %}
-      <section class="result-card slate-result">
-        <div class="result-header">
-          <div>
-            <p class="result-label">Selected slate</p>
-            <h2>{{ slate_result.selected_date }}</h2>
-          </div>
-          <div class="result-meta">
-            <p><span>Games</span>{{ slate_result.game_count }}</p>
-            <p><span>Cutoff used</span>{{ slate_result.cutoff_date }}</p>
-          </div>
-        </div>
-
-        <div class="table-shell">
-          <table class="slate-table">
-            <thead>
-              <tr>
-                <th>Pitcher</th>
-                <th>Opponent</th>
-                <th>Location</th>
-                {% if slate_result.compare_to_line %}
-                <th>Line</th>
-                {% endif %}
-                {% for model_type in slate_result.selected_model_types %}
-                <th>{{ model_catalog[model_type].label }}</th>
-                {% endfor %}
-                {% if slate_result.compare_to_line %}
-                <th>Actual</th>
-                {% endif %}
-                <th>Notes</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for row in slate_result.rows %}
-              <tr>
-                <td>{{ row.pitcher }}</td>
-                <td>{{ row.opponent_team }}</td>
-                <td>{{ "Home" if row.home_start else "Away" }}</td>
-                {% if slate_result.compare_to_line %}
-                {% set first_model = slate_result.selected_model_types[0] %}
-                {% set first_line = row.line_comparisons[first_model] %}
-                <td>
-                  {% if first_line and first_line.available %}
-                  {{ "%.2f"|format(first_line.line) }}
-                  {% else %}
-                  -
-                  {% endif %}
-                </td>
-                {% endif %}
-                {% for model_type in slate_result.selected_model_types %}
-                <td>
-                  {% if row.projections[model_type] is not none %}
-                  <div>{{ "%.2f"|format(row.projections[model_type]) }}</div>
-                  {% if slate_result.compare_to_line %}
-                  {% set line_info = row.line_comparisons[model_type] %}
-                  <div class="table-subtext">
-                    {% if line_info and line_info.available %}
-                    {{ line_info.predicted_side|upper }} {{ "%+.2f"|format(line_info.predicted_edge) }}
-                    {% else %}
-                    No line
-                    {% endif %}
-                  </div>
-                  {% endif %}
-                  {% else %}
-                  -
-                  {% endif %}
-                </td>
-                {% endfor %}
-                {% if slate_result.compare_to_line %}
-                <td>
-                  {% if first_line and first_line.available and first_line.actual_strikeouts is not none %}
-                  <div>{{ "%.0f"|format(first_line.actual_strikeouts) }}</div>
-                  <div class="table-subtext">{{ first_line.actual_side|upper if first_line.actual_side else "N/A" }}</div>
-                  {% else %}
-                  -
-                  {% endif %}
-                </td>
-                {% endif %}
-                <td>
-                  {% if row.details is string %}
-                  {{ row.details }}
-                  {% elif row.details %}
-                  Recent K: {{ "%.2f"|format(row.details.pitcher_recent_k or 0) }},
-                  Opp K rate: {{ "%.3f"|format(row.details.opp_recent_k_rate or 0) }},
-                  Vs opp K: {{ "%.2f"|format(row.details.pitcher_vs_opp_recent_k or 0) }}
-                  {% else %}
-                  -
-                  {% endif %}
-                </td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </section>
       {% endif %}
     </div>
   </section>

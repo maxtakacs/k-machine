@@ -12,7 +12,6 @@ from k_machine.config import (
     DEFAULT_MODEL_TYPE,
     DEFAULT_TRAINING_WINDOW,
     STARTER_TABLE_PATH,
-    model_artifact_paths,
 )
 from k_machine.data.corpus import build_training_corpus, save_training_corpus
 from k_machine.data.io import load_starter_table
@@ -22,7 +21,9 @@ from k_machine.tuning.specs import (
     load_spec,
     normalize_feature_selection,
     normalize_model_type,
+    normalize_model_params,
     normalize_training_window,
+    spec_model_artifact_paths,
 )
 
 
@@ -45,12 +46,17 @@ def _today_floor(today: pd.Timestamp | None) -> pd.Timestamp:
     return pd.to_datetime(today or pd.Timestamp.today()).normalize()
 
 
-def _active_training_config() -> tuple[list[str], str, str]:
+def _active_training_config() -> tuple[str, list[str], str, str, dict[str, object]]:
     active_spec = load_spec()
     return (
+        str(active_spec.get("name", "active")),
         normalize_feature_selection(active_spec.get("features", BASELINE_FEATURES)),
         normalize_training_window(active_spec.get("training_window")),
         normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE)),
+        normalize_model_params(
+            active_spec.get("model_type", DEFAULT_MODEL_TYPE),
+            active_spec.get("model_params", {}),
+        ),
     )
 
 
@@ -68,20 +74,24 @@ def _corpus_is_current(corpus_metadata: dict | None, today: pd.Timestamp) -> boo
 def _ensure_model_current(
     *,
     starts: pd.DataFrame,
+    spec_name: str,
     model_type: str,
     selected_features: list[str],
     training_window: str,
+    model_params: dict[str, object],
 ) -> tuple[object, dict, bool, str]:
-    model_path, metadata_path = model_artifact_paths(model_type)
+    model_path, metadata_path = spec_model_artifact_paths(spec_name, model_type)
     source_max_date = starts["game_date"].max().strftime("%Y-%m-%d")
     model_metadata = _load_json(metadata_path)
     model_is_current = (
         model_path.exists()
         and model_metadata is not None
+        and model_metadata.get("spec_name", spec_name) == spec_name
         and model_metadata.get("metrics", {}).get("source_max_date") == source_max_date
         and model_metadata.get("features") == selected_features
         and model_metadata.get("training_window") == training_window
         and model_metadata.get("model_type", model_type) == model_type
+        and model_metadata.get("model_params", {}) == model_params
         and "ats" in model_metadata.get("metrics", {})
     )
 
@@ -98,6 +108,7 @@ def _ensure_model_current(
         training_cutoff=starts["game_date"].max(),
         training_window=training_window,
         model_type=model_type,
+        model_params=model_params,
         test_fraction=0.2,
     )
     save_trained_model(
@@ -105,24 +116,28 @@ def _ensure_model_current(
         selected_features=selected_features,
         training_window=training_window,
         model_type=model_type,
+        spec_name=spec_name,
+        model_params=model_params,
         metrics=metrics,
         model_path=model_path,
         metadata_path=metadata_path,
     )
     metadata = _load_json(metadata_path) or {
+        "spec_name": spec_name,
         "model_type": model_type,
+        "model_params": model_params,
         "features": selected_features,
         "training_window": training_window,
         "metrics": metrics,
     }
     return trained_model, metadata, True, (
-        f"Retrained {model_type} through {source_max_date} using the '{training_window}' training window."
+        f"Retrained spec '{spec_name}' ({model_type}) through {source_max_date} using the '{training_window}' training window."
     )
 
 
 def ensure_runtime_current(
     today: pd.Timestamp | None = None,
-    requested_model_types: list[str] | None = None,
+    requested_spec_names: list[str] | None = None,
 ) -> RuntimeSyncResult:
     current_day = _today_floor(today)
     corpus_metadata = _load_json(CORPUS_METADATA_PATH)
@@ -141,21 +156,27 @@ def ensure_runtime_current(
             f"{current_day.strftime('%Y-%m-%d')} and rebuilt the regular-season starter table."
         )
 
-    selected_features, training_window, active_model_type = _active_training_config()
-    model_types = list(dict.fromkeys(requested_model_types or [active_model_type]))
-    normalized_model_types = [normalize_model_type(model_type) for model_type in model_types]
+    active_spec_name, _, _, _, _ = _active_training_config()
+    spec_names = list(dict.fromkeys(requested_spec_names or [active_spec_name]))
     model_bundles: dict[str, tuple[object, dict]] = {}
     model_messages: list[str] = []
 
-    for model_type in normalized_model_types:
+    for spec_name in spec_names:
+        spec = load_spec(spec_name)
+        selected_features = normalize_feature_selection(spec.get("features", BASELINE_FEATURES))
+        training_window = normalize_training_window(spec.get("training_window", DEFAULT_TRAINING_WINDOW))
+        model_type = normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE))
+        model_params = normalize_model_params(model_type, spec.get("model_params", {}))
         model, metadata, updated, message = _ensure_model_current(
             starts=starts,
+            spec_name=spec_name,
             model_type=model_type,
             selected_features=selected_features,
             training_window=training_window,
+            model_params=model_params,
         )
-        model_bundles[model_type] = (model, metadata)
-        model_updates[model_type] = updated
+        model_bundles[spec_name] = (model, metadata)
+        model_updates[spec_name] = updated
         model_messages.append(message)
 
     if corpus_updated:
@@ -164,11 +185,10 @@ def ensure_runtime_current(
         messages.extend(model_messages)
     else:
         source_max_date = starts["game_date"].max().strftime("%Y-%m-%d")
-        model_list = ", ".join(normalized_model_types)
+        spec_list = ", ".join(spec_names)
         messages.append(
-            "Local corpus and requested model set are already current through "
-            f"{source_max_date} with training window '{training_window}' "
-            f"for: {model_list}."
+            "Local corpus and requested spec set are already current through "
+            f"{source_max_date} for: {spec_list}."
         )
 
     return RuntimeSyncResult(

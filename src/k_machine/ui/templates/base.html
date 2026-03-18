@@ -12,12 +12,16 @@
         <a class="brandmark" href="{{ url_for('index') }}">K-Machine</a>
         <div class="nav-links">
           <a class="{% if active_page == 'home' %}active{% endif %}" href="{{ url_for('index') }}">Workbench</a>
-          <a class="{% if active_page == 'tuner' %}active{% endif %}" href="{{ url_for('feature_tuner_page') }}">Feature Tuner</a>
+          <a class="{% if active_page == 'slate' %}active{% endif %}" href="{{ url_for('slate_page') }}">Slate</a>
+          <a class="{% if active_page == 'model_tuner' %}active{% endif %}" href="{{ url_for('model_tuner_page') }}">Model Tuner</a>
         </div>
       </nav>
     </header>
     {% block body %}{% endblock %}
     <script src="{{ url_for('static', filename='nav.js') }}"></script>
+    <script src="{{ url_for('static', filename='scroll-restore.js') }}"></script>
     <script src="{{ url_for('static', filename='sync-banner.js') }}"></script>
+    <script src="{{ url_for('static', filename='model-tuner.js') }}"></script>
+    <script src="{{ url_for('static', filename='slate.js') }}"></script>
   </body>
 </html>

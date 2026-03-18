@@ -67,6 +67,19 @@ BASELINE_FEATURES = [
 
 BASELINE_TARGET = "strikeouts"
 
+LINEUP_MATCHUP_FEATURES = [
+    "lineup_bvp_batters_seen_last_365d",
+    "lineup_bvp_pas_last_365d",
+    "lineup_bvp_strikeouts_last_365d",
+    "lineup_bvp_k_rate_last_365d",
+    "lineup_bvp_avg_batter_k_rate_last_365d",
+    "lineup_bvp_batters_seen_last_730d",
+    "lineup_bvp_pas_last_730d",
+    "lineup_bvp_strikeouts_last_730d",
+    "lineup_bvp_k_rate_last_730d",
+    "lineup_bvp_avg_batter_k_rate_last_730d",
+]
+
 SOURCE_DATE_RANGE = {
     "pilot_start": "2024-03-28",
     "pilot_end": "2024-09-30",
@@ -114,6 +127,200 @@ MODEL_CATALOG = {
         "label": "Random Forest",
         "description": "Bagged tree ensemble that captures nonlinear interactions robustly.",
         "artifact_name": "random_forest",
+    },
+    "poisson_glm": {
+        "label": "Poisson GLM",
+        "description": "Generalized linear model baseline for count targets with standardized inputs.",
+        "artifact_name": "poisson_glm",
+    },
+}
+
+MODEL_HYPERPARAMETER_CATALOG = {
+    "hist_gradient_boosting_poisson": {
+        "label": "HistGB Poisson",
+        "summary": "Gradient-boosted tree controls for step size, depth, regularization, and iteration count.",
+        "fields": [
+            {
+                "name": "learning_rate",
+                "label": "Learning rate",
+                "description": "Lower values slow learning and often need more trees.",
+                "input": "number",
+                "coerce": "float",
+                "step": "0.01",
+                "default": 0.05,
+            },
+            {
+                "name": "max_depth",
+                "label": "Max depth",
+                "description": "Leave blank to allow unlimited depth.",
+                "input": "text",
+                "coerce": "optional_int",
+                "placeholder": "None",
+                "default": 5,
+            },
+            {
+                "name": "max_iter",
+                "label": "Max iterations",
+                "description": "Number of boosting stages.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 300,
+            },
+            {
+                "name": "min_samples_leaf",
+                "label": "Min samples leaf",
+                "description": "Higher values smooth the trees and reduce variance.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 20,
+            },
+            {
+                "name": "l2_regularization",
+                "label": "L2 regularization",
+                "description": "Additional shrinkage on leaf values.",
+                "input": "number",
+                "coerce": "float",
+                "step": "0.01",
+                "default": 0.0,
+            },
+        ],
+    },
+    "extra_trees": {
+        "label": "Extra Trees",
+        "summary": "Tree ensemble controls for depth, sampling thresholds, and feature subsampling.",
+        "fields": [
+            {
+                "name": "n_estimators",
+                "label": "Estimators",
+                "description": "Number of trees in the ensemble.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 500,
+            },
+            {
+                "name": "min_samples_leaf",
+                "label": "Min samples leaf",
+                "description": "Higher values smooth splits and reduce variance.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 4,
+            },
+            {
+                "name": "min_samples_split",
+                "label": "Min samples split",
+                "description": "Minimum samples required before a node may split.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 2,
+            },
+            {
+                "name": "max_depth",
+                "label": "Max depth",
+                "description": "Leave blank to allow unlimited depth.",
+                "input": "text",
+                "coerce": "optional_int",
+                "placeholder": "None",
+                "default": None,
+            },
+            {
+                "name": "max_features",
+                "label": "Max features",
+                "description": "Use values like sqrt, log2, 0.5, or 1.0.",
+                "input": "text",
+                "coerce": "auto",
+                "placeholder": "sqrt",
+                "default": "sqrt",
+            },
+        ],
+    },
+    "random_forest": {
+        "label": "Random Forest",
+        "summary": "Bagged tree controls for ensemble size, split thresholds, and feature subsampling.",
+        "fields": [
+            {
+                "name": "n_estimators",
+                "label": "Estimators",
+                "description": "Number of trees in the ensemble.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 500,
+            },
+            {
+                "name": "min_samples_leaf",
+                "label": "Min samples leaf",
+                "description": "Higher values smooth splits and reduce variance.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 4,
+            },
+            {
+                "name": "min_samples_split",
+                "label": "Min samples split",
+                "description": "Minimum samples required before a node may split.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 2,
+            },
+            {
+                "name": "max_depth",
+                "label": "Max depth",
+                "description": "Leave blank to allow unlimited depth.",
+                "input": "text",
+                "coerce": "optional_int",
+                "placeholder": "None",
+                "default": None,
+            },
+            {
+                "name": "max_features",
+                "label": "Max features",
+                "description": "Use values like sqrt, log2, 0.5, or 1.0.",
+                "input": "text",
+                "coerce": "auto",
+                "placeholder": "sqrt",
+                "default": "sqrt",
+            },
+        ],
+    },
+    "poisson_glm": {
+        "label": "Poisson GLM",
+        "summary": "GLM controls for shrinkage strength and optimizer convergence.",
+        "fields": [
+            {
+                "name": "alpha",
+                "label": "Alpha",
+                "description": "Regularization strength.",
+                "input": "number",
+                "coerce": "float",
+                "step": "0.01",
+                "default": 0.5,
+            },
+            {
+                "name": "max_iter",
+                "label": "Max iterations",
+                "description": "Maximum optimizer iterations.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 2000,
+            },
+            {
+                "name": "tol",
+                "label": "Tolerance",
+                "description": "Smaller values push the optimizer harder before stopping.",
+                "input": "number",
+                "coerce": "float",
+                "step": "0.00001",
+                "default": 0.0001,
+            },
+        ],
     },
 }
 
@@ -284,5 +491,47 @@ FEATURE_CATALOG = {
         ),
         ("pitcher_vs_opp_prev_strikeouts", "Most recent strikeout total against this opponent."),
         ("pitcher_vs_opp_days_since_last", "Days since the pitcher last faced this opponent."),
+    ],
+    "Lineup Matchup": [
+        (
+            "lineup_bvp_batters_seen_last_365d",
+            "Number of hitters in that day's starting lineup with prior plate appearances against the pitcher in the last 365 days.",
+        ),
+        (
+            "lineup_bvp_pas_last_365d",
+            "Total prior plate appearances by that day's starting lineup against the pitcher in the last 365 days.",
+        ),
+        (
+            "lineup_bvp_strikeouts_last_365d",
+            "Total prior strikeouts by that day's starting lineup against the pitcher in the last 365 days.",
+        ),
+        (
+            "lineup_bvp_k_rate_last_365d",
+            "Aggregate strikeout rate of that day's starting lineup against the pitcher in the last 365 days.",
+        ),
+        (
+            "lineup_bvp_avg_batter_k_rate_last_365d",
+            "Average hitter-level strikeout rate against the pitcher across that day's starting lineup in the last 365 days.",
+        ),
+        (
+            "lineup_bvp_batters_seen_last_730d",
+            "Number of hitters in that day's starting lineup with prior plate appearances against the pitcher in the last 730 days.",
+        ),
+        (
+            "lineup_bvp_pas_last_730d",
+            "Total prior plate appearances by that day's starting lineup against the pitcher in the last 730 days.",
+        ),
+        (
+            "lineup_bvp_strikeouts_last_730d",
+            "Total prior strikeouts by that day's starting lineup against the pitcher in the last 730 days.",
+        ),
+        (
+            "lineup_bvp_k_rate_last_730d",
+            "Aggregate strikeout rate of that day's starting lineup against the pitcher in the last 730 days.",
+        ),
+        (
+            "lineup_bvp_avg_batter_k_rate_last_730d",
+            "Average hitter-level strikeout rate against the pitcher across that day's starting lineup in the last 730 days.",
+        ),
     ],
 }

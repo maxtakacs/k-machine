@@ -5,7 +5,7 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
-from k_machine.config import BASELINE_FEATURES, BASELINE_TARGET
+from k_machine.config import BASELINE_FEATURES, BASELINE_TARGET, LINEUP_MATCHUP_FEATURES
 
 
 def prepare_training_frame(starts: pd.DataFrame) -> pd.DataFrame:
@@ -123,7 +123,7 @@ def augment_baseline_features(starts: pd.DataFrame) -> pd.DataFrame:
         if base_column not in frame.columns:
             continue
         for window in windows:
-            feature_name = f"pitcher_{base_column}_last_{window}"
+            feature_name = f"pitcher_{base_column.removeprefix('pitcher_')}_last_{window}"
             if feature_name in frame.columns:
                 continue
             min_periods = 2 if window <= 3 else 3
@@ -185,6 +185,10 @@ def augment_baseline_features(starts: pd.DataFrame) -> pd.DataFrame:
                 for feature_name, value in snapshot.items():
                     frame.at[row_index, feature_name] = value
                 prior_rows.append(row_index)
+
+    for feature_name in LINEUP_MATCHUP_FEATURES:
+        if feature_name not in frame.columns:
+            frame[feature_name] = np.nan
     return frame
 
 
@@ -194,6 +198,7 @@ def build_prediction_feature_row(
     opponent_team: str,
     cutoff_date: pd.Timestamp,
     home_start: int,
+    lineup_matchup_overrides: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     normalized_team = _match_team(opponent_team, starts["batting_team"])
     resolved_pitcher = resolve_pitcher_name(starts, pitcher)
@@ -304,4 +309,9 @@ def build_prediction_feature_row(
         ),
     }
     row.update(_build_head_to_head_snapshot(matchup_history, cutoff_date))
+    row.update({feature_name: np.nan for feature_name in LINEUP_MATCHUP_FEATURES})
+    if lineup_matchup_overrides:
+        for feature_name in LINEUP_MATCHUP_FEATURES:
+            if feature_name in lineup_matchup_overrides:
+                row[feature_name] = float(lineup_matchup_overrides[feature_name])
     return pd.DataFrame([row])

@@ -16,6 +16,8 @@ from k_machine.odds.cache import load_line_cache, upsert_line_quotes
 ODDS_API_BASE_URL = "https://api.the-odds-api.com/v4"
 ODDS_API_SPORT = "baseball_mlb"
 ODDS_API_MARKET = "pitcher_strikeouts"
+ODDS_LOCAL_TIMEZONE = "America/New_York"
+LINE_LOOKAHEAD_DAYS = 1
 
 
 def normalize_pitcher_key(name: str) -> str:
@@ -28,6 +30,18 @@ def normalize_team_code(team: str) -> str:
 
 def normalize_team_name(team_name: str) -> str:
     return " ".join((team_name or "").casefold().replace(".", "").split())
+
+
+def normalize_game_day(game_date: pd.Timestamp) -> pd.Timestamp:
+    timestamp = pd.to_datetime(game_date)
+    if timestamp.tzinfo is None:
+        return timestamp.normalize()
+    return timestamp.tz_convert(ODDS_LOCAL_TIMEZONE).normalize().tz_localize(None)
+
+
+def line_comparison_allowed_for_date(game_date: pd.Timestamp) -> bool:
+    normalized_game_date = normalize_game_day(game_date)
+    return normalized_game_date <= (pd.Timestamp.today().normalize() + pd.Timedelta(days=LINE_LOOKAHEAD_DAYS))
 
 
 TEAM_NAME_TO_CODE = {
@@ -63,7 +77,7 @@ def line_matchup_key(
 ) -> str:
     return "|".join(
         [
-            pd.to_datetime(game_date).strftime("%Y-%m-%d"),
+            normalize_game_day(game_date).strftime("%Y-%m-%d"),
             normalize_pitcher_key(pitcher),
             normalize_team_code(opponent_team),
             str(int(bool(home_start))),
@@ -214,7 +228,7 @@ def lookup_actual_strikeouts(
     game_date: pd.Timestamp,
     home_start: bool,
 ) -> float | None:
-    game_day = pd.to_datetime(game_date).normalize()
+    game_day = normalize_game_day(game_date)
     rows = starts[
         (starts["player_name"] == pitcher)
         & (starts["batting_team"].str.upper() == normalize_team_code(opponent_team))
@@ -244,7 +258,7 @@ def find_cached_line_summary(
 
 
 def _to_eastern_local_date(value: str) -> pd.Timestamp:
-    return pd.to_datetime(value, utc=True).tz_convert("America/New_York").normalize().tz_localize(None)
+    return pd.to_datetime(value, utc=True).tz_convert(ODDS_LOCAL_TIMEZONE).normalize().tz_localize(None)
 
 
 def _resolve_event_team_code(team_name: str) -> str | None:
@@ -264,7 +278,7 @@ def _fetch_events_for_date(game_date: pd.Timestamp, api_key: str) -> list[dict]:
     )
     response.raise_for_status()
     events = response.json()
-    target_day = pd.to_datetime(game_date).normalize()
+    target_day = normalize_game_day(game_date)
     return [
         event
         for event in events
@@ -293,7 +307,7 @@ def _fetch_historical_events_for_date(
     snapshot_time_utc: str,
     api_key: str,
 ) -> dict:
-    day = pd.to_datetime(game_date).normalize()
+    day = normalize_game_day(game_date)
     response = requests.get(
         f"{ODDS_API_BASE_URL}/historical/sports/{ODDS_API_SPORT}/events",
         params={
@@ -359,7 +373,7 @@ def _extract_contextualized_quotes(
             for (description, line_value), price_info in grouped.items():
                 contextualized_quotes.append(
                     {
-                        "game_date": pd.to_datetime(matchup.game_date).strftime("%Y-%m-%d"),
+                        "game_date": normalize_game_day(matchup.game_date).strftime("%Y-%m-%d"),
                         "pitcher": description,
                         "pitcher_key": target_pitcher_key,
                         "pitcher_team": normalize_team_code(matchup.pitcher_team),
@@ -402,7 +416,7 @@ def refresh_live_lines_for_matchups(
 
     grouped_matchups: dict[str, list[MatchupRequest]] = {}
     for matchup in target_matchups:
-        day_key = pd.to_datetime(matchup.game_date).strftime("%Y-%m-%d")
+        day_key = normalize_game_day(matchup.game_date).strftime("%Y-%m-%d")
         grouped_matchups.setdefault(day_key, []).append(matchup)
 
     all_quotes: list[dict] = []
@@ -474,7 +488,7 @@ def backfill_historical_lines_for_matchups(
 
     grouped_matchups: dict[str, list[MatchupRequest]] = {}
     for matchup in target_matchups:
-        day_key = pd.to_datetime(matchup.game_date).strftime("%Y-%m-%d")
+        day_key = normalize_game_day(matchup.game_date).strftime("%Y-%m-%d")
         grouped_matchups.setdefault(day_key, []).append(matchup)
 
     all_quotes: list[dict] = []
@@ -542,9 +556,10 @@ def infer_pitcher_team(
     game_date: pd.Timestamp,
 ) -> str:
     resolved_pitcher = resolve_pitcher_name(starts, pitcher)
+    normalized_game_date = normalize_game_day(game_date)
     history = starts[
         (starts["player_name"] == resolved_pitcher)
-        & (pd.to_datetime(starts["game_date"]) < pd.to_datetime(game_date))
+        & (pd.to_datetime(starts["game_date"]) < normalized_game_date)
     ].sort_values("game_date")
     if history.empty:
         raise ValueError(f"No prior team history found for pitcher '{resolved_pitcher}'.")
@@ -570,7 +585,7 @@ def build_matchup_line_context(
         refresh_live_lines_for_matchups(
             [
                 MatchupRequest(
-                    game_date=pd.to_datetime(game_date),
+                    game_date=normalize_game_day(game_date),
                     pitcher=resolved_pitcher,
                     pitcher_team=normalized_pitcher_team,
                     opponent_team=normalized_opponent,
@@ -611,7 +626,7 @@ def build_line_comparison(
     predicted_strikeouts: float,
     pitcher_team: str | None = None,
 ) -> dict | None:
-    normalized_game_date = pd.to_datetime(game_date).normalize()
+    normalized_game_date = normalize_game_day(game_date)
     today = pd.Timestamp.today().normalize()
     line_context = build_matchup_line_context(
         starts=starts,
@@ -641,7 +656,11 @@ def build_slate_line_contexts(
     if not matchups:
         return {}
     normalized_today = pd.Timestamp.today().normalize()
-    future_matchups = [matchup for matchup in matchups if pd.to_datetime(matchup.game_date).normalize() >= normalized_today]
+    future_matchups = [
+        matchup
+        for matchup in matchups
+        if normalized_today <= normalize_game_day(matchup.game_date) <= (normalized_today + pd.Timedelta(days=LINE_LOOKAHEAD_DAYS))
+    ]
     if future_matchups:
         refresh_live_lines_for_matchups(future_matchups, force_refresh=False)
 
@@ -668,7 +687,7 @@ def build_slate_line_contexts(
 
 
 def unavailable_line_comparison(game_date: pd.Timestamp) -> dict:
-    normalized_game_date = pd.to_datetime(game_date).normalize()
+    normalized_game_date = normalize_game_day(game_date)
     is_historical = normalized_game_date < pd.Timestamp.today().normalize()
     return {
         "available": False,
@@ -701,7 +720,7 @@ def line_context_to_comparison(
     comparison["available"] = True
     comparison["lookup_mode"] = (
         "historical_cache"
-        if pd.to_datetime(game_date).normalize() < pd.Timestamp.today().normalize()
+        if normalize_game_day(game_date) < pd.Timestamp.today().normalize()
         else "live_or_cache"
     )
     return comparison

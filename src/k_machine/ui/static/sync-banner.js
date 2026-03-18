@@ -1,16 +1,29 @@
 (() => {
-  const banner = document.querySelector("[data-sync-banner]");
+  const dismissAfterDelay = (element) => {
+    window.setTimeout(() => {
+      element.classList.add("notice-fading");
+    }, 10000);
+
+    window.setTimeout(() => {
+      element.remove();
+    }, 15000);
+  };
+
+  document.querySelectorAll("[data-banner], .message").forEach((element) => {
+    dismissAfterDelay(element);
+  });
+
+  document.querySelectorAll("[data-banner-close]").forEach((button) => {
+    button.addEventListener("click", () => {
+      button.closest("[data-banner]")?.remove();
+    });
+  });
+
+  const banner = document.querySelector('[data-sync-banner="auto-refresh"]');
   if (!banner) return;
 
   const textNode = banner.querySelector("[data-sync-banner-text]");
-  const closeButton = banner.querySelector("[data-sync-banner-close]");
-  const watchedForms = document.querySelectorAll(
-    ".predict-form, .slate-form, .tuner-form, .load-form"
-  );
-
-  closeButton?.addEventListener("click", () => {
-    banner.remove();
-  });
+  const watchedForms = document.querySelectorAll("form");
 
   const setRefreshing = () => {
     banner.classList.remove("sync-banner-current");
