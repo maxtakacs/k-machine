@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+
+{% block title %}K-Machine ATS Leaderboard{% endblock %}
+
+{% block body %}
+<main class="page-shell single-column">
+  <section class="hero-panel compact-hero">
+    <p class="eyebrow">ATS</p>
+    <h1>Leaderboard</h1>
+    <p class="hero-copy">
+      Review saved spec performance against the local strikeout line archive.
+    </p>
+    <div class="meta-strip">
+      <div>
+        <span class="meta-label">Saved specs</span>
+        <strong>{{ saved_specs|length }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Generated at</span>
+        <strong>{{ leaderboard_result.generated_at if leaderboard_result else "Not available" }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Latest local data</span>
+        <strong>{{ source_max_date|human_date }}</strong>
+      </div>
+    </div>
+  </section>
+
+  <section class="app-panel wide-panel">
+    {% if sync_message %}
+    <section class="sync-banner sync-banner-current" data-banner data-sync-banner="auto-refresh">
+      <div class="sync-banner-copy">
+        <strong>Auto refresh</strong>
+        <p data-sync-banner-text>Saved specs and artifacts are current for leaderboard grading.</p>
+      </div>
+      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-banner-close>
+        <span aria-hidden="true">&times;</span>
+      </button>
+    </section>
+    {% endif %}
+
+    {% if error %}
+    <section class="message error">
+      <strong>Leaderboard error</strong>
+      <p>{{ error }}</p>
+    </section>
+    {% endif %}
+
+    <div class="panel-block no-divider">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Line Database</p>
+          <h2>Line database.</h2>
+        </div>
+        <p class="block-copy">
+          Stored quotes and selected lines used for ATS grading.
+        </p>
+      </div>
+
+      {% if leaderboard_result %}
+      <div class="summary-grid leaderboard-summary-grid">
+        <article>
+          <p class="summary-label">History Quotes</p>
+          <strong class="summary-number">{{ leaderboard_result.line_database.history_quotes }}</strong>
+          <p>All saved provider or imported quote snapshots.</p>
+        </article>
+        <article>
+          <p class="summary-label">Selected Lines</p>
+          <strong class="summary-number">{{ leaderboard_result.line_database.selected_lines }}</strong>
+          <p>Permanent matchup-level line records used for ATS grading.</p>
+        </article>
+        <article>
+          <p class="summary-label">Settled Matchups</p>
+          <strong class="summary-number">{{ leaderboard_result.line_database.settled_matchups }}</strong>
+          <p>Saved lines with actual strikeout results found in the local starter table.</p>
+        </article>
+        <article>
+          <p class="summary-label">Unsettled Matchups</p>
+          <strong class="summary-number">{{ leaderboard_result.line_database.unsettled_matchups }}</strong>
+          <p>Saved lines waiting for final result rows in the local data.</p>
+        </article>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Saved Spec Windows</p>
+          <h2>ATS results.</h2>
+        </div>
+        <p class="block-copy">
+          Ranked by graded ATS performance across the stored windows.
+        </p>
+      </div>
+
+      {% if not saved_specs %}
+      <section class="message warning compact-message">
+        <strong>No saved specs</strong>
+        <p>Create at least one saved spec in the Model Tuner before using the leaderboard.</p>
+      </section>
+      {% elif not leaderboard_result %}
+      <section class="message warning compact-message">
+        <strong>No leaderboard data</strong>
+        <p>The leaderboard could not be built from the current local runtime state.</p>
+      </section>
+      {% elif not leaderboard_result.windows %}
+      <section class="message warning compact-message">
+        <strong>No saved line data</strong>
+        <p>There are no stored strikeout lines available yet for leaderboard grading.</p>
+      </section>
+      {% elif leaderboard_result.line_database.selected_lines == 0 %}
+      <section class="leaderboard-empty-state">
+        <div>
+          <p class="eyebrow">Awaiting line history</p>
+          <h2>The leaderboard is ready, but the local line database is still empty.</h2>
+          <p class="hero-copy">
+            Pull or import pitcher strikeout lines first. Once those selected lines are saved locally,
+            this page will automatically grade all saved specs without requesting those matchups again.
+          </p>
+        </div>
+        <div class="leaderboard-empty-specs">
+          {% for spec in saved_specs %}
+          <article class="leaderboard-empty-spec">
+            <span class="summary-label">{{ spec.name }}</span>
+            <strong>{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type }}</strong>
+            <p>{{ spec.feature_count }} features{% if spec.is_active %} · active{% endif %}</p>
+          </article>
+          {% endfor %}
+        </div>
+      </section>
+      {% else %}
+      <div class="leaderboard-window-grid">
+        {% for window in leaderboard_result.windows %}
+        <section class="leaderboard-window">
+          <div class="block-header leaderboard-window-header">
+            <div>
+              <p class="eyebrow">{{ window.label }}</p>
+              <h2>{{ window.label }} ATS performance.</h2>
+            </div>
+            <p class="leaderboard-window-copy">{{ window.rows|length }} saved specs ranked by graded ATS win rate.</p>
+          </div>
+
+          <div class="leaderboard-card-grid">
+            {% for row in window.rows %}
+            <article class="leaderboard-card">
+              <div class="leaderboard-card-header">
+                <div>
+                  <p class="summary-label">Rank {{ loop.index }}</p>
+                  <h3>{{ row.spec_name }}</h3>
+                  <p class="table-subtext">{{ row.model_label }} · {{ row.sample_size }} settled matchups</p>
+                </div>
+                <div class="leaderboard-card-badge">
+                  {{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }}
+                </div>
+              </div>
+
+              <div class="leaderboard-card-stats">
+                <div>
+                  <span class="summary-label">Record</span>
+                  <strong>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</strong>
+                </div>
+                <div>
+                  <span class="summary-label">Graded</span>
+                  <strong>{{ row.graded }}</strong>
+                </div>
+                <div>
+                  <span class="summary-label">Avg Edge</span>
+                  <strong>{{ "%+.2f"|format(row.avg_edge) if row.avg_edge is not none else "n/a" }}</strong>
+                </div>
+                <div>
+                  <span class="summary-label">Avg |Edge|</span>
+                  <strong>{{ "%.2f"|format(row.avg_abs_edge) if row.avg_abs_edge is not none else "n/a" }}</strong>
+                </div>
+              </div>
+
+              <div class="leaderboard-card-meta">
+                <span>Last game: {{ row.last_game_date or "n/a" }}</span>
+                <span>Prediction errors: {{ row.prediction_errors }}</span>
+              </div>
+
+              <div class="leaderboard-bucket-grid">
+                {% for bucket_label in leaderboard_result.bucket_labels %}
+                {% set bucket = row.buckets[bucket_label] %}
+                <article class="leaderboard-bucket{% if bucket.eligible %} has-data{% endif %}">
+                  <span class="summary-label">{{ bucket_label }}</span>
+                  <strong>{{ bucket.wins }}-{{ bucket.losses }}-{{ bucket.pushes }}</strong>
+                  <p>{{ "%.1f%%"|format(bucket.win_rate * 100) if bucket.win_rate is not none else "n/a" }} · {{ bucket.eligible }} eligible</p>
+                </article>
+                {% endfor %}
+              </div>
+            </article>
+            {% endfor %}
+          </div>
+        </section>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </section>
+</main>
+{% endblock %}

@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from k_machine.config import DEFAULT_MODEL_TYPE
 from k_machine.dates import human_date
 from k_machine.odds.service import (
     MatchupRequest,
@@ -51,12 +52,16 @@ class SlateGame:
     local_game_date: pd.Timestamp
     status: str
     game_type: str
+    game_number: int | None
+    doubleheader: str | None
     away_team: str
     home_team: str
     away_pitcher_id: int | None
     away_pitcher: str | None
+    away_pitcher_note: str | None
     home_pitcher_id: int | None
     home_pitcher: str | None
+    home_pitcher_note: str | None
 
 
 @dataclass
@@ -84,6 +89,15 @@ def _resolved_slate_date(games: list[SlateGame]) -> pd.Timestamp | None:
     if not games:
         return None
     return min(game.local_game_date for game in games)
+
+
+def _fetched_at_label(timestamp: pd.Timestamp) -> str:
+    localized = pd.to_datetime(timestamp)
+    if localized.tzinfo is None:
+        localized = localized.tz_localize(MLB_LOCAL_TIMEZONE)
+    else:
+        localized = localized.tz_convert(MLB_LOCAL_TIMEZONE)
+    return localized.strftime("%Y-%m-%d %I:%M %p %Z")
 
 
 def _extract_people_table(zip_bytes: bytes) -> pd.DataFrame:
@@ -264,12 +278,16 @@ def fetch_daily_slate(game_date: pd.Timestamp) -> list[SlateGame]:
                 local_game_date=_local_game_date(raw_game_date),
                 status=str(game.get("status", {}).get("detailedState", "Unknown")),
                 game_type=game_type,
+                game_number=(int(game["gameNumber"]) if game.get("gameNumber") is not None else None),
+                doubleheader=str(game.get("doubleHeader") or ""),
                 away_team=str(away.get("team", {}).get("abbreviation", "")),
                 home_team=str(home.get("team", {}).get("abbreviation", "")),
                 away_pitcher_id=(int(away_pitcher["id"]) if away_pitcher.get("id") is not None else None),
                 away_pitcher=away_pitcher.get("fullName"),
+                away_pitcher_note=away_pitcher.get("note"),
                 home_pitcher_id=(int(home_pitcher["id"]) if home_pitcher.get("id") is not None else None),
                 home_pitcher=home_pitcher.get("fullName"),
+                home_pitcher_note=home_pitcher.get("note"),
             )
         )
     return games
@@ -342,6 +360,73 @@ def _status_message(slate_search: SlateSearchResult) -> str:
     return f"Showing slate for {human_date(selected_date)}."
 
 
+def _warning_entry(code: str, message: str, *, severity: str = "warning") -> dict:
+    return {
+        "code": code,
+        "severity": severity,
+        "message": message,
+    }
+
+
+def _pitcher_side_warnings(side_label: str, pitcher_name: str | None, pitcher_id: int | None, note: str | None) -> list[dict]:
+    warnings: list[dict] = []
+    normalized_name = (pitcher_name or "").strip()
+    if not normalized_name or normalized_name.upper() == "TBD" or pitcher_id is None:
+        warnings.append(
+            _warning_entry(
+                f"{side_label}_starter_missing",
+                f"{side_label.title()} probable starter is missing or still TBD.",
+                severity="danger",
+            )
+        )
+    normalized_note = (note or "").strip()
+    if normalized_note:
+        warnings.append(
+            _warning_entry(
+                f"{side_label}_starter_note",
+                f"{side_label.title()} starter note: {normalized_note}",
+            )
+        )
+    return warnings
+
+
+def _game_warnings(game: SlateGame) -> list[dict]:
+    warnings = []
+    warnings.extend(_pitcher_side_warnings("away", game.away_pitcher, game.away_pitcher_id, game.away_pitcher_note))
+    warnings.extend(_pitcher_side_warnings("home", game.home_pitcher, game.home_pitcher_id, game.home_pitcher_note))
+
+    if (game.doubleheader or "").upper() not in {"", "N"} or (game.game_number or 0) > 1:
+        label = f"game {game.game_number}" if game.game_number else "doubleheader game"
+        warnings.append(
+            _warning_entry(
+                "doubleheader",
+                f"Doubleheader slate spot ({label}). Probable starters can change later than usual.",
+            )
+        )
+
+    disruptive_status_tokens = ("Postponed", "Delayed", "Suspended", "Cancelled")
+    if any(token.lower() in game.status.lower() for token in disruptive_status_tokens):
+        warnings.append(
+            _warning_entry(
+                "disruptive_status",
+                f"Game status is '{game.status}', so starter and timing stability are reduced.",
+                severity="danger",
+            )
+        )
+    return warnings
+
+
+def _warning_summary(warnings: list[dict]) -> str:
+    if not warnings:
+        return "Stable schedule and probable starter feed."
+    return " | ".join(str(warning.get("message")) for warning in warnings if warning.get("message"))
+
+
+def _stable_row_id(game: SlateGame, opponent_team: str, home_start: int) -> str:
+    side = "home" if home_start else "away"
+    return f"{game.local_game_date.strftime('%Y-%m-%d')}_{game.game_pk}_{side}_{opponent_team}"
+
+
 def _serialize_pitcher(
     *,
     pitcher_name: str | None,
@@ -362,10 +447,14 @@ def _serialize_pitcher(
 
 
 def _serialize_matchup(game: SlateGame, profiles: dict[int, dict]) -> dict:
+    warnings = _game_warnings(game)
     return {
+        "matchup_id": f"{game.local_game_date.strftime('%Y-%m-%d')}_{game.game_pk}",
         "game_pk": game.game_pk,
         "game_date": game.local_game_date.strftime("%Y-%m-%d"),
         "status": game.status,
+        "game_number": game.game_number,
+        "is_doubleheader": (game.doubleheader or "").upper() not in {"", "N"} or (game.game_number or 0) > 1,
         "away_team": game.away_team,
         "home_team": game.home_team,
         "away_pitcher": _serialize_pitcher(
@@ -378,6 +467,9 @@ def _serialize_matchup(game: SlateGame, profiles: dict[int, dict]) -> dict:
             pitcher_id=game.home_pitcher_id,
             profiles=profiles,
         ),
+        "warnings": warnings,
+        "warning_count": len(warnings),
+        "warning_summary": _warning_summary(warnings),
     }
 
 
@@ -394,19 +486,26 @@ def preview_daily_slate(
     )
     selected_date = slate_search.selected_date
     games = slate_search.games
+    fetched_at = pd.Timestamp.now(tz=MLB_LOCAL_TIMEZONE)
     profiles = _build_pitcher_profiles(games, selected_date or slate_search.requested_date)
     display_date = selected_date if selected_date is not None else slate_search.requested_date
+    matchups = [_serialize_matchup(game, profiles) for game in games]
+    warning_count = int(sum(matchup["warning_count"] for matchup in matchups))
     return {
         "requested_date": slate_search.requested_date.strftime("%Y-%m-%d"),
         "selected_date": (selected_date.strftime("%Y-%m-%d") if selected_date is not None else None),
         "display_date": (display_date.strftime("%Y-%m-%d") if display_date is not None else None),
         "game_count": len(games),
-        "matchups": [_serialize_matchup(game, profiles) for game in games],
+        "matchups": matchups,
         "used_fallback_date": slate_search.used_fallback_date,
         "has_games": bool(games),
         "status_message": _status_message(slate_search),
         "search_end_date": slate_search.search_end_date.strftime("%Y-%m-%d"),
         "search_upcoming": slate_search.search_upcoming,
+        "warning_count": warning_count,
+        "source_refreshed_at": fetched_at.isoformat(),
+        "source_refreshed_label": _fetched_at_label(fetched_at),
+        "source_name": "MLB Stats API schedule + probable starters",
     }
 
 
@@ -423,60 +522,98 @@ def _project_game_side(
     compare_to_line: bool = False,
     line_contexts: dict[str, dict] | None = None,
 ) -> dict:
+    warnings = _game_warnings(game)
+    row_id = _stable_row_id(game, opponent_team, home_start)
     row = {
+        "row_id": row_id,
         "game_pk": game.game_pk,
         "game_date": game.local_game_date.strftime("%Y-%m-%d"),
         "status": game.status,
         "pitcher": pitcher_name or "TBD",
+        "pitcher_team": game.home_team if home_start else game.away_team,
         "pitcher_profile": pitcher_profile or {"headshot_url": None, "season": None, "era": None, "k_per_9": None, "whip": None},
         "opponent_team": opponent_team,
         "home_start": bool(home_start),
         "cutoff_date": cutoff_date.strftime("%Y-%m-%d"),
         "projections": {spec_name: None for spec_name in selected_spec_names},
         "line_comparisons": {spec_name: None for spec_name in selected_spec_names},
+        "projection_details": {spec_name: None for spec_name in selected_spec_names},
+        "warnings": warnings,
+        "warning_count": len(warnings),
+        "warning_summary": _warning_summary(warnings),
         "details": None,
+        "notes_text": None,
     }
     if not pitcher_name:
         row["details"] = "No probable starter was listed by the schedule source."
+        row["notes_text"] = row["details"]
         return row
 
     try:
         representative_result: dict | None = None
         for spec_name in selected_spec_names:
             model, metadata = model_bundles[spec_name]
-            result = predict_matchup(
-                starts=starts,
-                model=model,
-                metadata=metadata,
-                pitcher=pitcher_name,
-                opponent_team=opponent_team,
-                cutoff_date=cutoff_date,
-                home_start=home_start,
-            )
-            row["projections"][spec_name] = float(result["predicted_strikeouts"])
-            if compare_to_line:
-                if line_contexts is None:
-                    row["line_comparisons"][spec_name] = build_line_comparison(
-                        starts=starts,
-                        pitcher=result["pitcher"],
-                        opponent_team=opponent_team,
-                        game_date=game.game_date,
-                        home_start=bool(home_start),
-                        predicted_strikeouts=float(result["predicted_strikeouts"]),
-                        pitcher_team=result.get("pitcher_team"),
-                    )
-                else:
-                    line_context = line_contexts.get(
-                        line_matchup_key(game.game_date, result["pitcher"], opponent_team, bool(home_start)),
-                        {},
-                    )
-                    row["line_comparisons"][spec_name] = line_context_to_comparison(
-                        line_context=line_context,
-                        predicted_strikeouts=float(result["predicted_strikeouts"]),
-                        game_date=game.game_date,
-                    )
-            if representative_result is None:
-                representative_result = result
+            try:
+                result = predict_matchup(
+                    starts=starts,
+                    model=model,
+                    metadata=metadata,
+                    pitcher=pitcher_name,
+                    opponent_team=opponent_team,
+                    cutoff_date=cutoff_date,
+                    home_start=home_start,
+                )
+                row["projections"][spec_name] = float(result["predicted_strikeouts"])
+                row["projection_details"][spec_name] = {
+                    "pitcher": result["pitcher"],
+                    "pitcher_team": result.get("pitcher_team"),
+                    "model_type": metadata.get("model_type", DEFAULT_MODEL_TYPE),
+                    "lineup_status": result["lineup"]["status"],
+                    "lineup_source": result["lineup"]["source"],
+                    "lineup_message": result["lineup"]["message"],
+                    "lineup_feature_count": result["lineup"].get("lineup_feature_count", 0),
+                    "used_lineup_features": result["lineup"].get("used_lineup_features", False),
+                    "feature_row": result.get("feature_row", {}),
+                    "model_metrics": result.get("model_metrics", {}),
+                    "error": None,
+                }
+                if compare_to_line:
+                    if line_contexts is None:
+                        row["line_comparisons"][spec_name] = build_line_comparison(
+                            starts=starts,
+                            pitcher=result["pitcher"],
+                            opponent_team=opponent_team,
+                            game_date=game.game_date,
+                            home_start=bool(home_start),
+                            predicted_strikeouts=float(result["predicted_strikeouts"]),
+                            pitcher_team=result.get("pitcher_team"),
+                        )
+                    else:
+                        line_context = line_contexts.get(
+                            line_matchup_key(game.game_date, result["pitcher"], opponent_team, bool(home_start)),
+                            {},
+                        )
+                        row["line_comparisons"][spec_name] = line_context_to_comparison(
+                            line_context=line_context,
+                            predicted_strikeouts=float(result["predicted_strikeouts"]),
+                            game_date=game.game_date,
+                        )
+                if representative_result is None:
+                    representative_result = result
+            except Exception as exc:  # noqa: BLE001
+                row["projection_details"][spec_name] = {
+                    "pitcher": pitcher_name,
+                    "pitcher_team": row["pitcher_team"],
+                    "model_type": metadata.get("model_type", DEFAULT_MODEL_TYPE),
+                    "lineup_status": "error",
+                    "lineup_source": "none",
+                    "lineup_message": str(exc),
+                    "lineup_feature_count": 0,
+                    "used_lineup_features": False,
+                    "feature_row": {},
+                    "model_metrics": metadata.get("metrics", {}),
+                    "error": str(exc),
+                }
         if representative_result is not None:
             row["details"] = {
                 "pitcher_recent_k": representative_result["feature_row"].get("pitcher_strikeouts_last_5"),
@@ -484,9 +621,26 @@ def _project_game_side(
                 "pitcher_vs_opp_recent_k": representative_result["feature_row"].get(
                     "pitcher_vs_opp_avg_strikeouts_last_365d"
                 ),
+                "lineup_status": representative_result["lineup"]["status"],
+                "lineup_source": representative_result["lineup"]["source"],
             }
+        elif any(detail and detail.get("error") for detail in row["projection_details"].values()):
+            row["details"] = "; ".join(
+                f"{spec_name}: {detail['error']}"
+                for spec_name, detail in row["projection_details"].items()
+                if detail and detail.get("error")
+            )
     except Exception as exc:  # noqa: BLE001
         row["details"] = str(exc)
+    if isinstance(row["details"], str):
+        row["notes_text"] = row["details"]
+    elif row["details"]:
+        row["notes_text"] = (
+            f"Recent K {row['details']['pitcher_recent_k'] or 0:.2f}; "
+            f"Opp K rate {row['details']['opp_recent_k_rate'] or 0:.3f}; "
+            f"Vs opp K {row['details']['pitcher_vs_opp_recent_k'] or 0:.2f}; "
+            f"Lineup {row['details']['lineup_status']} via {row['details']['lineup_source']}"
+        )
     return row
 
 
@@ -504,6 +658,7 @@ def project_daily_slate(
         search_upcoming=search_upcoming,
         max_days_ahead=max_days_ahead,
     )
+    fetched_at = pd.Timestamp.now(tz=MLB_LOCAL_TIMEZONE)
 
     selected_date = slate_search.selected_date
     if selected_date is None:
@@ -522,6 +677,10 @@ def project_daily_slate(
             "search_end_date": slate_search.search_end_date.strftime("%Y-%m-%d"),
             "matchups": [],
             "search_upcoming": slate_search.search_upcoming,
+            "warning_count": 0,
+            "source_refreshed_at": fetched_at.isoformat(),
+            "source_refreshed_label": _fetched_at_label(fetched_at),
+            "source_name": "MLB Stats API schedule + probable starters",
         }
 
     games = slate_search.games
@@ -600,6 +759,7 @@ def project_daily_slate(
             )
         )
 
+    matchups = [_serialize_matchup(game, profiles) for game in games]
     return {
         "requested_date": slate_search.requested_date.strftime("%Y-%m-%d"),
         "selected_date": selected_date.strftime("%Y-%m-%d"),
@@ -613,6 +773,10 @@ def project_daily_slate(
         "has_games": bool(games),
         "status_message": _status_message(slate_search),
         "search_end_date": slate_search.search_end_date.strftime("%Y-%m-%d"),
-        "matchups": [_serialize_matchup(game, profiles) for game in games],
+        "matchups": matchups,
         "search_upcoming": slate_search.search_upcoming,
+        "warning_count": int(sum(row["warning_count"] for row in rows)),
+        "source_refreshed_at": fetched_at.isoformat(),
+        "source_refreshed_label": _fetched_at_label(fetched_at),
+        "source_name": "MLB Stats API schedule + probable starters",
     }

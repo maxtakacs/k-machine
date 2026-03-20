@@ -7,9 +7,14 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
 ODDS_DATA_DIR = DATA_DIR / "odds"
+LINEUP_DATA_DIR = DATA_DIR / "lineups"
+PREDICTION_DATA_DIR = DATA_DIR / "predictions"
 DOCS_DIR = ROOT / "docs"
 MODEL_DIR = ROOT / "models"
 OUTPUT_DIR = ROOT / "outputs"
+SLATE_REPORT_DIR = OUTPUT_DIR / "slate_reports"
+BACKTEST_REPORT_DIR = OUTPUT_DIR / "backtests"
+PREDICTION_REVIEW_DIR = OUTPUT_DIR / "prediction_reviews"
 SCRIPT_DIR = ROOT / "scripts"
 FEATURE_SPEC_DIR = ROOT / "feature_specs"
 
@@ -19,11 +24,21 @@ DEFAULT_MODEL_PATH = MODEL_DIR / f"{DEFAULT_MODEL_NAME}.joblib"
 DEFAULT_MODEL_METADATA_PATH = MODEL_DIR / f"{DEFAULT_MODEL_NAME}.metadata.json"
 CORPUS_METADATA_PATH = OUTPUT_DIR / "corpus_metadata.json"
 ODDS_LINE_CACHE_PATH = ODDS_DATA_DIR / "pitcher_strikeout_lines.json"
+ODDS_LINE_HISTORY_PATH = ODDS_DATA_DIR / "pitcher_strikeout_line_history.json"
+ODDS_SELECTED_LINES_PATH = ODDS_DATA_DIR / "selected_strikeout_lines.json"
+LINEUP_CACHE_PATH = LINEUP_DATA_DIR / "saved_lineups.json"
+PREDICTION_ARCHIVE_PATH = PREDICTION_DATA_DIR / "prediction_archive.json"
 CORPUS_START_DATE = "2023-01-01"
 DEFAULT_TRAINING_WINDOW = "all_available"
 DEFAULT_MODEL_TYPE = "hist_gradient_boosting_poisson"
 ATS_EDGE_THRESHOLDS = [0.0, 1.0, 2.0, 3.0]
-
+ATS_EDGE_BUCKETS = [
+    {"label": "0.01-0.50", "min_exclusive": 0.0, "max_inclusive": 0.5},
+    {"label": "0.51-1.00", "min_exclusive": 0.5, "max_inclusive": 1.0},
+    {"label": "1.01-2.00", "min_exclusive": 1.0, "max_inclusive": 2.0},
+    {"label": "2.01-4.00", "min_exclusive": 2.0, "max_inclusive": 4.0},
+    {"label": "4.01+", "min_exclusive": 4.0, "max_inclusive": None},
+]
 BASELINE_FEATURES = [
     "home_start",
     "month",
@@ -51,10 +66,20 @@ BASELINE_FEATURES = [
     "opp_csw_rate_vs_hand_last_5",
     "opp_first_pitch_strike_rate_vs_hand_last_5",
     "opp_pas_vs_hand_last_5",
+    "opp_pas_vs_hand_last_10",
+    "opp_pitcher_k_rate_vs_hand_last_10",
+    "opp_whiff_rate_vs_hand_last_10",
     "opp_strikeouts_last_5",
     "opp_k_rate_last_5",
     "opp_whiff_rate_last_5",
     "opp_csw_rate_last_5",
+    "opp_pas_last_10",
+    "opp_pitcher_k_rate_last_10",
+    "opp_whiff_rate_last_10",
+    "opp_home_k_rate",
+    "opp_home_k_rate_vs_hand",
+    "opp_away_k_rate",
+    "opp_away_k_rate_vs_hand",
     "pitcher_vs_opp_starts_last_365d",
     "pitcher_vs_opp_starts_last_730d",
     "pitcher_vs_opp_avg_strikeouts_last_365d",
@@ -63,6 +88,53 @@ BASELINE_FEATURES = [
     "pitcher_vs_opp_avg_k_rate_last_730d",
     "pitcher_vs_opp_prev_strikeouts",
     "pitcher_vs_opp_days_since_last",
+]
+
+EXPANDED_OPPONENT_FEATURES = [
+    "opp_strikeouts_last_5",
+    "opp_k_rate_last_5",
+    "opp_whiff_rate_last_5",
+    "opp_csw_rate_last_5",
+    "opp_first_pitch_strike_rate_last_5",
+    "opp_pas_last_5",
+    "opp_pitcher_k_rate_last_5",
+    "opp_strikeouts_vs_hand_last_5",
+    "opp_k_rate_vs_hand_last_5",
+    "opp_whiff_rate_vs_hand_last_5",
+    "opp_csw_rate_vs_hand_last_5",
+    "opp_first_pitch_strike_rate_vs_hand_last_5",
+    "opp_pas_vs_hand_last_5",
+    "opp_pitcher_k_rate_vs_hand_last_5",
+    "opp_strikeouts_last_10",
+    "opp_k_rate_last_10",
+    "opp_whiff_rate_last_10",
+    "opp_csw_rate_last_10",
+    "opp_first_pitch_strike_rate_last_10",
+    "opp_pas_last_10",
+    "opp_pitcher_k_rate_last_10",
+    "opp_strikeouts_vs_hand_last_10",
+    "opp_k_rate_vs_hand_last_10",
+    "opp_whiff_rate_vs_hand_last_10",
+    "opp_csw_rate_vs_hand_last_10",
+    "opp_first_pitch_strike_rate_vs_hand_last_10",
+    "opp_pas_vs_hand_last_10",
+    "opp_pitcher_k_rate_vs_hand_last_10",
+    "opp_home_games",
+    "opp_home_strikeouts",
+    "opp_home_pas",
+    "opp_home_k_rate",
+    "opp_home_games_vs_hand",
+    "opp_home_strikeouts_vs_hand",
+    "opp_home_pas_vs_hand",
+    "opp_home_k_rate_vs_hand",
+    "opp_away_games",
+    "opp_away_strikeouts",
+    "opp_away_pas",
+    "opp_away_k_rate",
+    "opp_away_games_vs_hand",
+    "opp_away_strikeouts_vs_hand",
+    "opp_away_pas_vs_hand",
+    "opp_away_k_rate_vs_hand",
 ]
 
 BASELINE_TARGET = "strikeouts"
@@ -455,6 +527,17 @@ FEATURE_CATALOG = {
         ),
         ("opp_strikeouts_last_10", "Average strikeouts by the opponent over the last 10 games."),
         ("opp_k_rate_last_10", "Opponent strikeout rate over the last 10 games."),
+        ("opp_whiff_rate_last_10", "Opponent whiff rate over the last 10 games."),
+        ("opp_csw_rate_last_10", "Opponent CSW rate over the last 10 games."),
+        (
+            "opp_first_pitch_strike_rate_last_10",
+            "Opponent first-pitch strike rate over the last 10 games.",
+        ),
+        ("opp_pas_last_10", "Opponent average plate appearances over the last 10 games."),
+        (
+            "opp_pitcher_k_rate_last_10",
+            "Average starter strikeout rate produced by the opponent over the last 10 games.",
+        ),
         (
             "opp_strikeouts_vs_hand_last_10",
             "Opponent strikeouts over the last 10 same-hand games.",
@@ -462,6 +545,63 @@ FEATURE_CATALOG = {
         (
             "opp_k_rate_vs_hand_last_10",
             "Opponent strikeout rate over the last 10 same-hand games.",
+        ),
+        (
+            "opp_whiff_rate_vs_hand_last_10",
+            "Opponent whiff rate over the last 10 same-hand games.",
+        ),
+        (
+            "opp_csw_rate_vs_hand_last_10",
+            "Opponent CSW rate over the last 10 same-hand games.",
+        ),
+        (
+            "opp_first_pitch_strike_rate_vs_hand_last_10",
+            "Opponent first-pitch strike rate over the last 10 same-hand games.",
+        ),
+        ("opp_pas_vs_hand_last_10", "Opponent plate appearances over the last 10 same-hand games."),
+        (
+            "opp_pitcher_k_rate_vs_hand_last_10",
+            "Average starter strikeout rate produced by the opponent over the last 10 same-hand games.",
+        ),
+        ("opp_home_games", "Prior opponent home games available for the split snapshot."),
+        ("opp_home_strikeouts", "Total strikeouts by the opponent in prior home games."),
+        ("opp_home_pas", "Total plate appearances by the opponent in prior home games."),
+        ("opp_home_k_rate", "Opponent strikeout rate in prior home games."),
+        (
+            "opp_home_games_vs_hand",
+            "Prior opponent home games against the same pitcher handedness.",
+        ),
+        (
+            "opp_home_strikeouts_vs_hand",
+            "Total strikeouts by the opponent in prior home games against the same pitcher handedness.",
+        ),
+        (
+            "opp_home_pas_vs_hand",
+            "Total plate appearances by the opponent in prior home games against the same pitcher handedness.",
+        ),
+        (
+            "opp_home_k_rate_vs_hand",
+            "Opponent strikeout rate in prior home games against the same pitcher handedness.",
+        ),
+        ("opp_away_games", "Prior opponent away games available for the split snapshot."),
+        ("opp_away_strikeouts", "Total strikeouts by the opponent in prior away games."),
+        ("opp_away_pas", "Total plate appearances by the opponent in prior away games."),
+        ("opp_away_k_rate", "Opponent strikeout rate in prior away games."),
+        (
+            "opp_away_games_vs_hand",
+            "Prior opponent away games against the same pitcher handedness.",
+        ),
+        (
+            "opp_away_strikeouts_vs_hand",
+            "Total strikeouts by the opponent in prior away games against the same pitcher handedness.",
+        ),
+        (
+            "opp_away_pas_vs_hand",
+            "Total plate appearances by the opponent in prior away games against the same pitcher handedness.",
+        ),
+        (
+            "opp_away_k_rate_vs_hand",
+            "Opponent strikeout rate in prior away games against the same pitcher handedness.",
         ),
     ],
     "Matchup History": [

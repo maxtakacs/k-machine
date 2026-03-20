@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from k_machine.config import BASELINE_FEATURES, BASELINE_TARGET, LINEUP_MATCHUP_FEATURES
+from k_machine.features.opponent import augment_opponent_features, build_opponent_feature_snapshot
 
 
 def prepare_training_frame(starts: pd.DataFrame) -> pd.DataFrame:
@@ -30,12 +31,6 @@ def _mean_if_enough(series: pd.Series, min_count: int) -> float:
     if len(series) < min_count:
         return np.nan
     return float(series.mean())
-
-
-def _rate_if_enough(numerator: pd.Series, denominator: pd.Series, min_count: int) -> float:
-    if len(numerator) < min_count or float(denominator.sum()) == 0.0:
-        return np.nan
-    return float(numerator.sum() / denominator.sum())
 
 
 def _match_team(team: str, available_teams: Iterable[str]) -> str:
@@ -132,41 +127,7 @@ def augment_baseline_features(starts: pd.DataFrame) -> pd.DataFrame:
                 .apply(lambda series: series.shift(1).rolling(window=window, min_periods=min_periods).mean())
             )
 
-    if "opp_strikeouts_last_10" not in frame.columns:
-        frame["opp_strikeouts_last_10"] = (
-            frame.groupby("batting_team", group_keys=False)["strikeouts"]
-            .apply(lambda series: series.shift(1).rolling(window=10, min_periods=3).mean())
-        )
-    if "opp_k_rate_last_10" not in frame.columns:
-        opp_strikeouts_sum = (
-            frame.groupby("batting_team", group_keys=False)["strikeouts"]
-            .apply(lambda series: series.shift(1).rolling(window=10, min_periods=3).sum())
-        )
-        opp_pas_sum = (
-            frame.groupby("batting_team", group_keys=False)["pas"]
-            .apply(lambda series: series.shift(1).rolling(window=10, min_periods=3).sum())
-        )
-        frame["opp_k_rate_last_10"] = np.where(opp_pas_sum > 0, opp_strikeouts_sum / opp_pas_sum, np.nan)
-
-    if "opp_strikeouts_vs_hand_last_10" not in frame.columns:
-        frame["opp_strikeouts_vs_hand_last_10"] = (
-            frame.groupby(["batting_team", "p_throws"], group_keys=False)["strikeouts"]
-            .apply(lambda series: series.shift(1).rolling(window=10, min_periods=3).mean())
-        )
-    if "opp_k_rate_vs_hand_last_10" not in frame.columns:
-        opp_vs_hand_strikeouts_sum = (
-            frame.groupby(["batting_team", "p_throws"], group_keys=False)["strikeouts"]
-            .apply(lambda series: series.shift(1).rolling(window=10, min_periods=3).sum())
-        )
-        opp_vs_hand_pas_sum = (
-            frame.groupby(["batting_team", "p_throws"], group_keys=False)["pas"]
-            .apply(lambda series: series.shift(1).rolling(window=10, min_periods=3).sum())
-        )
-        frame["opp_k_rate_vs_hand_last_10"] = np.where(
-            opp_vs_hand_pas_sum > 0,
-            opp_vs_hand_strikeouts_sum / opp_vs_hand_pas_sum,
-            np.nan,
-        )
+    frame = augment_opponent_features(frame)
 
     feature_names = _head_to_head_feature_names()
     missing_head_to_head = [name for name in feature_names if name not in frame.columns]
@@ -223,11 +184,6 @@ def build_prediction_feature_row(
     if opponent_history.empty:
         raise ValueError(f"No opponent history found for team '{normalized_team}'.")
 
-    opponent_history_vs_hand = opponent_history[opponent_history["p_throws"] == p_throws]
-    opponent_last_5 = opponent_history.tail(5)
-    opponent_last_10 = opponent_history.tail(10)
-    opponent_vs_hand_last_5 = opponent_history_vs_hand.tail(5)
-    opponent_vs_hand_last_10 = opponent_history_vs_hand.tail(10)
     matchup_history = history[history["batting_team"] == normalized_team]
 
     row = {
@@ -269,45 +225,8 @@ def build_prediction_feature_row(
         "pitcher_sl_share_last_5": _mean_if_enough(pitcher_last_5["sl_share"], 3),
         "pitcher_cu_share_last_5": _mean_if_enough(pitcher_last_5["cu_share"], 3),
         "pitcher_ch_share_last_5": _mean_if_enough(pitcher_last_5["ch_share"], 3),
-        "opp_strikeouts_vs_hand_last_5": _mean_if_enough(
-            opponent_vs_hand_last_5["strikeouts"], 3
-        ),
-        "opp_k_rate_vs_hand_last_5": _rate_if_enough(
-            opponent_vs_hand_last_5["strikeouts"],
-            opponent_vs_hand_last_5["pas"],
-            3,
-        ),
-        "opp_whiff_rate_vs_hand_last_5": _mean_if_enough(
-            opponent_vs_hand_last_5["whiff_rate"], 3
-        ),
-        "opp_csw_rate_vs_hand_last_5": _mean_if_enough(opponent_vs_hand_last_5["csw_rate"], 3),
-        "opp_first_pitch_strike_rate_vs_hand_last_5": _mean_if_enough(
-            opponent_vs_hand_last_5["first_pitch_strike_rate"], 3
-        ),
-        "opp_pas_vs_hand_last_5": _mean_if_enough(opponent_vs_hand_last_5["pas"], 3),
-        "opp_pitcher_k_rate_vs_hand_last_5": _mean_if_enough(
-            opponent_vs_hand_last_5["pitcher_k_rate"], 3
-        ),
-        "opp_strikeouts_last_5": _mean_if_enough(opponent_last_5["strikeouts"], 3),
-        "opp_k_rate_last_5": _rate_if_enough(opponent_last_5["strikeouts"], opponent_last_5["pas"], 3),
-        "opp_whiff_rate_last_5": _mean_if_enough(opponent_last_5["whiff_rate"], 3),
-        "opp_csw_rate_last_5": _mean_if_enough(opponent_last_5["csw_rate"], 3),
-        "opp_first_pitch_strike_rate_last_5": _mean_if_enough(
-            opponent_last_5["first_pitch_strike_rate"], 3
-        ),
-        "opp_pas_last_5": _mean_if_enough(opponent_last_5["pas"], 3),
-        "opp_pitcher_k_rate_last_5": _mean_if_enough(opponent_last_5["pitcher_k_rate"], 3),
-        "opp_strikeouts_last_10": _mean_if_enough(opponent_last_10["strikeouts"], 3),
-        "opp_k_rate_last_10": _rate_if_enough(opponent_last_10["strikeouts"], opponent_last_10["pas"], 3),
-        "opp_strikeouts_vs_hand_last_10": _mean_if_enough(
-            opponent_vs_hand_last_10["strikeouts"], 3
-        ),
-        "opp_k_rate_vs_hand_last_10": _rate_if_enough(
-            opponent_vs_hand_last_10["strikeouts"],
-            opponent_vs_hand_last_10["pas"],
-            3,
-        ),
     }
+    row.update(build_opponent_feature_snapshot(opponent_history, pitcher_hand=p_throws))
     row.update(_build_head_to_head_snapshot(matchup_history, cutoff_date))
     row.update({feature_name: np.nan for feature_name in LINEUP_MATCHUP_FEATURES})
     if lineup_matchup_overrides:

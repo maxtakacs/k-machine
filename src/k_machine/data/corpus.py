@@ -17,6 +17,7 @@ from k_machine.config import (
     ROOT,
     STARTER_TABLE_PATH,
 )
+from k_machine.features.opponent import augment_opponent_features
 
 
 CACHE_DIR = ROOT / ".pybaseball" / "cache"
@@ -413,37 +414,7 @@ def build_start_table(pitches: pd.DataFrame) -> pd.DataFrame:
         feature_name = f"pitcher_{base_name}_last_{window}"
         starts[feature_name] = rolling_shifted_mean(starts, ["pitcher"], column_name, window, min_periods)
 
-    opponent_roll_specs = [
-        ("strikeouts", 5, 3),
-        ("pitcher_k_rate", 5, 3),
-        ("whiff_rate", 5, 3),
-        ("csw_rate", 5, 3),
-        ("first_pitch_strike_rate", 5, 3),
-        ("pas", 5, 3),
-    ]
-    for column_name, window, min_periods in opponent_roll_specs:
-        vs_hand_feature = f"opp_{column_name}_vs_hand_last_{window}"
-        all_hand_feature = f"opp_{column_name}_last_{window}"
-        starts[vs_hand_feature] = rolling_shifted_mean(
-            starts,
-            ["batting_team", "p_throws"],
-            column_name,
-            window,
-            min_periods,
-        )
-        starts[all_hand_feature] = rolling_shifted_mean(
-            starts,
-            ["batting_team"],
-            column_name,
-            window,
-            min_periods,
-        )
-
-    starts["opp_k_rate_vs_hand_last_5"] = safe_rate(
-        starts["opp_strikeouts_vs_hand_last_5"],
-        starts["opp_pas_vs_hand_last_5"],
-    )
-    starts["opp_k_rate_last_5"] = safe_rate(starts["opp_strikeouts_last_5"], starts["opp_pas_last_5"])
+    starts = augment_opponent_features(starts)
     lineup_matchup_features = _build_lineup_matchup_features(starts, plate_appearances, starting_lineups)
     starts = starts.merge(lineup_matchup_features, on=["game_date", "game_pk", "pitcher"], how="left")
     return starts

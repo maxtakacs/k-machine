@@ -165,6 +165,7 @@ def load_spec(name: str = ACTIVE_SPEC_NAME) -> dict:
         payload.get("model_type", DEFAULT_MODEL_TYPE),
         payload.get("model_params", {}),
     )
+    payload.pop("lineup_mode", None)
     return payload
 
 
@@ -190,9 +191,10 @@ def save_spec(
         raise FileExistsError(
             f"Feature spec '{cleaned_name}' already exists. Enable overwrite to replace it."
         )
+    normalized_features = normalize_feature_selection(features)
     payload = {
         "name": cleaned_name,
-        "features": normalize_feature_selection(features),
+        "features": normalized_features,
         "training_window": normalize_training_window(training_window),
         "model_type": normalize_model_type(model_type),
         "model_params": normalize_model_params(model_type, model_params),

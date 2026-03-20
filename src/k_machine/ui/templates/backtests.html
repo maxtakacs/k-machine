@@ -1,0 +1,455 @@
+{% extends "base.html" %}
+
+{% block title %}K-Machine Backtests{% endblock %}
+
+{% block body %}
+<main class="page-shell single-column">
+  <section class="hero-panel compact-hero">
+    <p class="eyebrow">Historical Replay</p>
+    <h1>Backtests</h1>
+    <p class="hero-copy">
+      Re-run saved specs through the live prediction path across any historical range in the local corpus.
+    </p>
+    <div class="meta-strip">
+      <div>
+        <span class="meta-label">Default window</span>
+        <strong>{{ backtest_form.date_from|human_date }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Saved specs</span>
+        <strong>{{ saved_specs|length }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Latest local data</span>
+        <strong>{{ source_max_date|human_date }}</strong>
+      </div>
+    </div>
+  </section>
+
+  <section class="app-panel wide-panel">
+    {% if sync_message %}
+    <section class="sync-banner sync-banner-current" data-banner data-sync-banner="auto-refresh">
+      <div class="sync-banner-copy">
+        <strong>Auto refresh</strong>
+        <p data-sync-banner-text>Selected model set is ready for historical replay.</p>
+      </div>
+      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-banner-close>
+        <span aria-hidden="true">&times;</span>
+      </button>
+    </section>
+    {% endif %}
+
+    {% if warning %}
+    <section class="message warning">
+      <strong>Range warning</strong>
+      <p>{{ warning }}</p>
+    </section>
+    {% endif %}
+
+    {% if error %}
+    <section class="message error">
+      <strong>Backtest error</strong>
+      <p>{{ error }}</p>
+    </section>
+    {% endif %}
+
+    {% if backtest_report_message %}
+    <section class="message">
+      <strong>Backtest report</strong>
+      <p>{{ backtest_report_message }}</p>
+    </section>
+    {% endif %}
+
+    <div class="panel-block no-divider">
+      <div class="summary-grid dashboard-intro-grid">
+        <article>
+          <p class="summary-label">Live path replay</p>
+          <strong class="summary-number">1:1</strong>
+          <p>Each row runs with `cutoff_date = game_date - 1 day` through the same saved-spec prediction path.</p>
+        </article>
+        <article>
+          <p class="summary-label">Batch support</p>
+          <strong class="summary-number">Range</strong>
+          <p>Use one pitcher and one team for an exact slice, or leave filters open for broader replay windows.</p>
+        </article>
+        <article>
+          <p class="summary-label">Saved outputs</p>
+          <strong class="summary-number">JSON + CSV</strong>
+          <p>Report bundles persist under `outputs/backtests/` for later regression checks and model comparison.</p>
+        </article>
+      </div>
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Backtest Runner</p>
+          <h2>Run replay.</h2>
+        </div>
+        <p class="block-copy">
+          Choose a historical window, optional filters, and one or more saved specs.
+        </p>
+      </div>
+
+      <form class="predict-form backtest-form" method="post" action="{{ url_for('backtests') }}">
+        <label>
+          <span>Date From</span>
+          <input type="date" name="date_from" value="{{ backtest_form.date_from }}" required>
+        </label>
+
+        <label>
+          <span>Date To</span>
+          <input type="date" name="date_to" value="{{ backtest_form.date_to }}" required>
+        </label>
+
+        <label>
+          <span>Pitcher</span>
+          <select name="pitcher">
+            <option value="">All pitchers</option>
+            {% for pitcher in pitchers %}
+            <option value="{{ pitcher }}" {% if backtest_form.pitcher == pitcher %}selected{% endif %}>{{ pitcher }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>
+          <span>Opponent Team</span>
+          <select name="team">
+            <option value="">All teams</option>
+            {% for team in teams %}
+            <option value="{{ team }}" {% if backtest_form.team == team %}selected{% endif %}>{{ team }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <fieldset class="checkbox-group spec-checkbox-group">
+          <legend>Saved Specs</legend>
+          {% for spec in saved_specs %}
+          <label class="checkbox-row inline-checkbox">
+            <input type="checkbox" name="backtest_spec_names" value="{{ spec.name }}" {% if spec.name in backtest_form.selected_spec_names %}checked{% endif %}>
+            <span>
+              {{ spec.name }}
+              <small>{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type }} · {{ spec.feature_count }} features{% if spec.is_active %} · active{% endif %}</small>
+            </span>
+          </label>
+          {% endfor %}
+        </fieldset>
+
+        <label class="checkbox-row">
+          <input type="checkbox" name="backtest_compare_to_line" {% if backtest_form.compare_to_line %}checked{% endif %}>
+          <span>Compare to saved strikeout lines</span>
+        </label>
+
+        <div class="tuner-actions backtest-actions">
+          <button type="submit">Run Backtest</button>
+          <button class="secondary-button" formaction="{{ url_for('backtests_save_report') }}" type="submit">Run + Save Report</button>
+        </div>
+      </form>
+    </div>
+
+    {% if backtest_result %}
+    {% set overall = backtest_result.summary.overall %}
+    <div class="panel-block">
+      <section class="result-card">
+        <div class="result-header">
+          <div>
+            <p class="result-label">Overall MAE</p>
+            <h2>{{ "%.3f"|format(overall.mae) if overall.mae is not none else "N/A" }}</h2>
+          </div>
+          <div class="result-meta">
+            <p><span>Window</span>{{ backtest_result.requested_date_from|human_date }} to {{ backtest_result.requested_date_to|human_date }}</p>
+            <p><span>Specs</span>{{ backtest_result.selected_spec_names|join(", ") }}</p>
+            <p><span>Matchups</span>{{ backtest_result.matchup_count }}</p>
+            <p><span>Rows</span>{{ backtest_result.row_count }}</p>
+            <p><span>Generated</span>{{ backtest_result.generated_at }}</p>
+            <p><span>Filters</span>{{ backtest_result.filters.pitcher or "All pitchers" }} / {{ backtest_result.filters.opponent_team or "All teams" }}</p>
+          </div>
+        </div>
+
+        <div class="summary-grid backtest-overview-grid">
+          <article>
+            <p class="summary-label">RMSE</p>
+            <strong class="summary-number">{{ "%.3f"|format(overall.rmse) if overall.rmse is not none else "N/A" }}</strong>
+            <p>Completed: {{ overall.completed_predictions }} of {{ overall.total_rows }} rows.</p>
+          </article>
+          <article>
+            <p class="summary-label">R²</p>
+            <strong class="summary-number">{{ "%.3f"|format(overall.r2) if overall.r2 is not none else "N/A" }}</strong>
+            <p>Mean signed error: {{ "%+.3f"|format(overall.mean_signed_error) if overall.mean_signed_error is not none else "N/A" }}</p>
+          </article>
+          <article>
+            <p class="summary-label">Bucket Accuracy</p>
+            <strong class="summary-number">{{ "%.1f%%"|format(overall.bucket_accuracy * 100) if overall.bucket_accuracy is not none else "N/A" }}</strong>
+            <p>Prediction failures: {{ overall.prediction_failures }}.</p>
+          </article>
+          <article>
+            <p class="summary-label">Line Coverage</p>
+            <strong class="summary-number">{{ "%.1f%%"|format(overall.line_coverage * 100) }}</strong>
+            <p>{{ overall.line_available_rows }} rows had saved line context.</p>
+          </article>
+          <article>
+            <p class="summary-label">ATS Record</p>
+            <strong class="summary-number">{{ overall.wins }}-{{ overall.losses }}-{{ overall.pushes }}</strong>
+            <p>{{ "%.1f%%"|format(overall.win_rate * 100) if overall.win_rate is not none else "N/A" }} win rate across {{ overall.graded_bets }} graded rows.</p>
+          </article>
+          <article>
+            <p class="summary-label">Avg Edge</p>
+            <strong class="summary-number">{{ "%+.2f"|format(overall.avg_predicted_edge) if overall.avg_predicted_edge is not none else "N/A" }}</strong>
+            <p>Only rows with saved line context contribute to edge summaries.</p>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    {% if backtest_result.summary.by_spec %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">By Spec</p>
+          <h2>Spec splits.</h2>
+        </div>
+        <p class="block-copy">
+          Compare saved model families and feature sets across the same historical slice.
+        </p>
+      </div>
+
+      <div class="leaderboard-card-grid backtest-spec-grid">
+        {% for row in backtest_result.summary.by_spec %}
+        <article class="leaderboard-card backtest-spec-card">
+          <div class="leaderboard-card-header">
+            <div>
+              <p class="summary-label">Saved spec</p>
+              <h3>{{ row.spec_name }}</h3>
+              <p class="table-subtext">{{ row.completed_predictions }} completed rows · {{ row.prediction_failures }} failures</p>
+            </div>
+            <div class="leaderboard-card-badge">
+              {{ "%.3f"|format(row.mae) if row.mae is not none else "n/a" }}
+            </div>
+          </div>
+          <div class="leaderboard-card-stats">
+            <div>
+              <span class="summary-label">RMSE</span>
+              <strong>{{ "%.3f"|format(row.rmse) if row.rmse is not none else "n/a" }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">R²</span>
+              <strong>{{ "%.3f"|format(row.r2) if row.r2 is not none else "n/a" }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">Bucket</span>
+              <strong>{{ "%.1f%%"|format(row.bucket_accuracy * 100) if row.bucket_accuracy is not none else "n/a" }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">ATS</span>
+              <strong>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</strong>
+            </div>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if backtest_result.summary.by_opponent_team %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">By Team</p>
+          <h2>Opponent splits.</h2>
+        </div>
+        <p class="block-copy">
+          Team-level slices inside the selected replay window.
+        </p>
+      </div>
+
+      <div class="table-shell">
+        <table class="slate-table backtest-table">
+          <thead>
+            <tr>
+              <th>Spec</th>
+              <th>Opponent</th>
+              <th>Rows</th>
+              <th>MAE</th>
+              <th>RMSE</th>
+              <th>R²</th>
+              <th>Bucket</th>
+              <th>ATS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in backtest_result.summary.by_opponent_team[:16] %}
+            <tr>
+              <td>{{ row.spec_name }}</td>
+              <td>{{ row.opponent_team }}</td>
+              <td>{{ row.completed_predictions }}</td>
+              <td>{{ "%.3f"|format(row.mae) if row.mae is not none else "n/a" }}</td>
+              <td>{{ "%.3f"|format(row.rmse) if row.rmse is not none else "n/a" }}</td>
+              <td>{{ "%.3f"|format(row.r2) if row.r2 is not none else "n/a" }}</td>
+              <td>{{ "%.1f%%"|format(row.bucket_accuracy * 100) if row.bucket_accuracy is not none else "n/a" }}</td>
+              <td>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if backtest_result.summary.by_pitcher %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">By Pitcher</p>
+          <h2>Pitcher splits.</h2>
+        </div>
+        <p class="block-copy">
+          The most active pitcher slices inside the replay set.
+        </p>
+      </div>
+
+      <div class="table-shell">
+        <table class="slate-table backtest-table">
+          <thead>
+            <tr>
+              <th>Spec</th>
+              <th>Pitcher</th>
+              <th>Rows</th>
+              <th>MAE</th>
+              <th>RMSE</th>
+              <th>Bucket</th>
+              <th>Line Coverage</th>
+              <th>ATS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in backtest_result.summary.by_pitcher[:16] %}
+            <tr>
+              <td>{{ row.spec_name }}</td>
+              <td>{{ row.pitcher }}</td>
+              <td>{{ row.completed_predictions }}</td>
+              <td>{{ "%.3f"|format(row.mae) if row.mae is not none else "n/a" }}</td>
+              <td>{{ "%.3f"|format(row.rmse) if row.rmse is not none else "n/a" }}</td>
+              <td>{{ "%.1f%%"|format(row.bucket_accuracy * 100) if row.bucket_accuracy is not none else "n/a" }}</td>
+              <td>{{ "%.1f%%"|format(row.line_coverage * 100) }}</td>
+              <td>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if backtest_result.summary.by_game_date %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">By Date</p>
+          <h2>Date splits.</h2>
+        </div>
+        <p class="block-copy">
+          Daily summary rows for the selected replay window.
+        </p>
+      </div>
+
+      <div class="table-shell">
+        <table class="slate-table backtest-table">
+          <thead>
+            <tr>
+              <th>Spec</th>
+              <th>Game Date</th>
+              <th>Rows</th>
+              <th>MAE</th>
+              <th>RMSE</th>
+              <th>Bucket</th>
+              <th>ATS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in backtest_result.summary.by_game_date[:16] %}
+            <tr>
+              <td>{{ row.spec_name }}</td>
+              <td>{{ row.game_date|human_date }}</td>
+              <td>{{ row.completed_predictions }}</td>
+              <td>{{ "%.3f"|format(row.mae) if row.mae is not none else "n/a" }}</td>
+              <td>{{ "%.3f"|format(row.rmse) if row.rmse is not none else "n/a" }}</td>
+              <td>{{ "%.1f%%"|format(row.bucket_accuracy * 100) if row.bucket_accuracy is not none else "n/a" }}</td>
+              <td>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Per Row</p>
+          <h2>Replay rows.</h2>
+        </div>
+        <p class="block-copy">
+          Showing the first {{ 80 if backtest_result.row_count > 80 else backtest_result.row_count }} rows in the current page. Save the report bundle for the full JSON and CSV output.
+        </p>
+      </div>
+
+      <div class="table-shell">
+        <table class="slate-table backtest-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Pitcher</th>
+              <th>Opponent</th>
+              <th>Spec</th>
+              <th>Pred</th>
+              <th>Actual</th>
+              <th>|Err|</th>
+              <th>Bucket</th>
+              <th>Line</th>
+              <th>ATS</th>
+              <th>Lineup</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in backtest_result.rows[:80] %}
+            <tr>
+              <td>{{ row.game_date|human_date }}</td>
+              <td>
+                <strong>{{ row.pitcher }}</strong>
+                <div class="table-subtext">{{ row.pitcher_team }}{% if row.home_start %} · home{% else %} · away{% endif %}</div>
+              </td>
+              <td>{{ row.opponent_team }}</td>
+              <td>{{ row.spec_name }}</td>
+              <td>{{ "%.2f"|format(row.predicted_strikeouts) if row.predicted_strikeouts is not none else "n/a" }}</td>
+              <td>{{ "%.0f"|format(row.actual_strikeouts) if row.actual_strikeouts is not none else "n/a" }}</td>
+              <td>{{ "%.2f"|format(row.abs_error) if row.abs_error is not none else "n/a" }}</td>
+              <td>
+                {{ row.predicted_bucket or "n/a" }}
+                <div class="table-subtext">actual {{ row.actual_bucket or "n/a" }}</div>
+              </td>
+              <td>
+                {% if row.line_available %}
+                {{ "%.1f"|format(row.line) }}
+                <div class="table-subtext">{{ row.predicted_side|upper if row.predicted_side else "n/a" }} · {{ "%+.2f"|format(row.predicted_edge) if row.predicted_edge is not none else "n/a" }}</div>
+                {% else %}
+                n/a
+                {% endif %}
+              </td>
+              <td>{{ row.ats_outcome|upper if row.ats_outcome else "n/a" }}</td>
+              <td>
+                {{ row.lineup_status or "n/a" }}
+                <div class="table-subtext">{{ row.lineup_feature_count }} features</div>
+              </td>
+              <td>{{ row.prediction_error or "ok" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

@@ -12,7 +12,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from k_machine.odds.cache import upsert_line_quotes
+from k_machine.odds.cache import persist_line_quotes
 from k_machine.odds.service import normalize_pitcher_key, normalize_team_code
 
 
@@ -27,7 +27,7 @@ REQUIRED_COLUMNS = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Import historical pitcher strikeout betting lines into the local cache."
+        description="Import historical pitcher strikeout betting lines into the permanent local line database."
     )
     parser.add_argument("--input", required=True, help="Path to a CSV or JSON file.")
     return parser.parse_args()
@@ -76,12 +76,16 @@ def main() -> None:
             }
         )
 
-    updated_quotes = upsert_line_quotes(normalized_quotes)
+    persistence = persist_line_quotes(normalized_quotes)
     print(
         json.dumps(
             {
                 "imported_quotes": len(normalized_quotes),
-                "cache_quotes": len(updated_quotes),
+                "cache_quotes": len(persistence.cache_quotes),
+                "history_quotes": len(persistence.history_quotes),
+                "selected_lines": len(persistence.selected_lines),
+                "new_history_quotes": persistence.new_history_quotes,
+                "new_selected_lines": persistence.new_selected_lines,
             },
             indent=2,
         )

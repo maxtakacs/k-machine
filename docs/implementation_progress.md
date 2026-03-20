@@ -33,12 +33,17 @@ Completed so far:
 21. A model comparison run and a broader search workflow now exist; the current saved tuned HistGB Poisson spec is the strongest persisted starting point among the completed tuning runs.
 22. The system now supports strikeout-line comparison and ATS-style grading through a local odds cache, live Odds API pulls for current or future games, and cached historical-line evaluation on training/test data.
 23. A standalone line-harvest script now exists so current-day strikeout lines can be pulled once per day into the local cache and reused by the UI and CLI without redundant API calls.
-24. The slate workflow now auto-loads today's MLB slate or the next eligible regular-season/postseason slate, while still allowing exact-day manual browsing that can stay on no-game dates.
-25. The slate page now shows Baseball Reference pitcher headshots plus live ERA, K/9, and WHIP, and colors team abbreviations with team-primary branding.
-26. The slate page now separates the matchup browser from the custom prediction runner, adds an active-spec one-click matchup analysis action, and auto-dismisses UI notices after 15 seconds.
-27. Historical training rows now include lineup-aware batter-vs-pitcher aggregate features based on the actual starting lineup for that game.
-28. Saved specs are now the runtime unit for prediction, and the Model Tuner includes a bottom-of-page saved-spec manager for loading, editing, renaming, and deleting specs.
-29. Form-driven page reloads now preserve scroll position instead of jumping the user back to the top of the page.
+24. The slate workflow now flags unstable probable-starter conditions, shows schedule freshness metadata, and can export/save daily slate reports as CSV and JSON with stable row IDs.
+25. The slate workflow now auto-loads today's MLB slate or the next eligible regular-season/postseason slate, while still allowing exact-day manual browsing that can stay on no-game dates.
+26. The slate page now shows Baseball Reference pitcher headshots plus live ERA, K/9, and WHIP, and colors team abbreviations with team-primary branding.
+27. The slate page now separates the matchup browser from the custom prediction runner, adds an active-spec one-click matchup analysis action, and auto-dismisses UI notices after 15 seconds.
+28. Historical training rows now include lineup-aware batter-vs-pitcher aggregate features based on the actual starting lineup for that game.
+29. Saved specs are now the runtime unit for prediction, and the Model Tuner includes a bottom-of-page saved-spec manager for loading, editing, renaming, and deleting specs.
+30. Form-driven page reloads now preserve scroll position instead of jumping the user back to the top of the page.
+31. A live lineup cache and lineup-aware runtime prediction path now exist, with automatic lineup usage across all saved specs, UI/CLI lineup-status indicators, and a lineup-availability comparison script.
+32. A reusable historical backtest workflow now exists, with CLI and UI entry points, persisted JSON/CSV report bundles, per-row replay outputs, and grouped error/ATS summaries across arbitrary historical windows.
+33. A durable prediction archive now exists for UI and CLI prediction runs, with automatic row capture, local settlement against actual results and saved selected lines, JSON/CSV review bundles, and a dedicated Archive page for filtered accuracy review.
+34. Opponent feature engineering is now centralized in a dedicated module, the promoted HistGB default now includes targeted last-10 and home/away opponent split features, and dedicated validation/search reports now exist for that promotion decision.
 
 ## Completed Work
 
@@ -109,9 +114,9 @@ What this established:
 - the project now supports saved model-spec versioning and model retraining directly from the UI
 - the project has enough signal to justify the next implementation phase
 - the current tuned production starter spec is a HistGB Poisson model retrained on the larger regular-season 2023-2025 corpus with these current metrics:
-- `MAE = 1.8302`
-- `RMSE = 2.3047`
-- `R^2 = 0.1342`
+- `MAE = 1.8119`
+- `RMSE = 2.2892`
+- `R^2 = 0.1458`
 - `baseline MAE = 1.9739`
 - additional model tests on the same full-corpus split now show:
 - `Random Forest: MAE = 1.8444, RMSE = 2.3150, R^2 = 0.1264`
@@ -177,6 +182,7 @@ What they currently do:
 - `tune_strikeout_models.py` runs ranked feature-subset and hyperparameter searches and can persist a winning model/spec.
 - `import_historical_lines.py` now lets the user load a one-time historical strikeout-line file into the local odds cache for reuse in evaluation and past-game comparisons.
 - `predict_start.py` now automatically syncs the local corpus/model on launch, supports selecting multiple saved specs in one command, supports auto-slate mode, and can optionally compare each projection to a strikeout betting line.
+- `run_backtest.py` now replays saved specs through the live prediction path over arbitrary historical windows, supports matchup-level filters, and persists reusable JSON/CSV report bundles under `outputs/backtests/`.
 - `run_ui.py` launches a local Flask app that now also auto-syncs the local corpus/model on startup before serving predictions.
 - the Flask app now also supports a selected-day slate workflow that pulls probable starters and runs projections for every starter on that slate with `cutoff_date = game_date - 1 day`
 - the single-matchup and slate UI workflows now both include optional strikeout-line comparison controls
@@ -205,6 +211,7 @@ What they currently do:
 - the main workbench now uses a compact dismissible auto-refresh status banner that defaults to a green up-to-date state and flips to a red refreshing state while prediction or slate requests are being submitted
 - the UI now has a top navigation bar with a dedicated tuner page, so the main workbench only shows matchup and slate workflows
 - the navigation bar now hides on downward scroll and returns on upward scroll without collapsing page layout beneath it
+- the Flask app now also includes a dedicated Backtests page that can replay saved specs over arbitrary historical windows, summarize grouped performance, and save the resulting report bundle locally
 - the train and predict path has been executed successfully with the local `.venv` interpreter
 - the Flask app routes were validated with a local test client for both page load and prediction submission
 - the UI now keeps the pitcher selection usable after predictions by using a standard select control instead of a one-shot datalist field
@@ -224,8 +231,7 @@ What they currently do:
 
 Limitations:
 
-- the current live prediction path still cannot populate lineup-aware batter-vs-pitcher features until a projected or confirmed lineup source is added
-- it does not yet integrate live projected lineups into pregame prediction features
+- projected lineups still depend on either a confirmed MLB boxscore lineup or a manual local import; there is not yet a third-party projected-lineup feed integration
 - the historical ATS metrics are only as complete as the locally cached historical strikeout-line archive
 
 ## 5A. Betting-line comparison and ATS evaluation
@@ -233,15 +239,20 @@ Limitations:
 Completed:
 
 - a dedicated local odds cache now exists at [data/odds/pitcher_strikeout_lines.json](/Users/maxxe/VSCode/Projects/k-machine/data/odds/pitcher_strikeout_lines.json)
+- a permanent raw line-history store now exists at [data/odds/pitcher_strikeout_line_history.json](/Users/maxxe/VSCode/Projects/k-machine/data/odds/pitcher_strikeout_line_history.json)
+- a permanent matchup-level selected-line store now exists at [data/odds/selected_strikeout_lines.json](/Users/maxxe/VSCode/Projects/k-machine/data/odds/selected_strikeout_lines.json)
 - a cache manager now exists at [src/k_machine/odds/cache.py](/Users/maxxe/VSCode/Projects/k-machine/src/k_machine/odds/cache.py)
 - live line lookup and ATS grading helpers now exist at [src/k_machine/odds/service.py](/Users/maxxe/VSCode/Projects/k-machine/src/k_machine/odds/service.py)
 - the CLI now supports a `--compare-lines` flag for single-matchup prediction requests
 - the main UI now exposes strikeout-line comparison checkboxes for both the single-matchup and full-slate workflows
 - past prediction dates now use the historical cache lookup path instead of the live odds path
 - same-day and next-day prediction dates now try the live Odds API path first when `ODDS_API_KEY` is present, then persist the pulled quotes into the local cache
+- once a pitcher/game selected line has been saved locally, provider pull paths now skip that matchup instead of re-requesting it
 - the model training path now computes ATS-style holdout metrics from cached historical lines and stores them in model metadata
 - ATS summaries are now reported by discrepancy bands such as `0+`, `1+`, `2+`, and `3+` strikeouts versus the line
 - the live-line comparison path is now explicitly gated so line refresh attempts only run for the current day or the next day, since farther-out lines are not expected to exist reliably
+- a first ATS leaderboard page now exists in the Flask UI and grades every saved spec across all-time, 30-day, 7-day, and 1-day windows
+- the leaderboard now uses exact ATS edge buckets for `0.01-0.50`, `0.51-1.00`, `1.01-2.00`, `2.01-4.00`, and `4.01+`
 
 Still missing:
 
@@ -348,29 +359,48 @@ Still missing:
 
 ## 10A. Lineup-aware batter-versus-pitcher features
 
-Partially completed:
+Completed:
 
 - historical training rows now aggregate prior pitcher-versus-batter history for the actual starting lineup in that game
 - 365-day and 730-day windows now exist for lineup batter count, plate appearances, strikeouts, and aggregate K rates
 - the enriched features are available to the training and tuning workflows
+- a saved lineup cache now exists under `data/lineups/`
+- future prediction flows can now use projected, confirmed, or historical actual lineup snapshots to populate lineup BvP feature overrides
+- the prediction runtime now uses lineup context automatically for every saved spec when it exists, and falls back cleanly when it does not
+- the UI and CLI now surface lineup status, source, and whether lineup features were actually used
+- a direct lineup-availability comparison script now exists at [scripts/evaluate_lineup_modes.py](/Users/maxxe/VSCode/Projects/k-machine/scripts/evaluate_lineup_modes.py)
 
 Still missing:
 
-- live projected or confirmed lineup ingestion so those features can be populated before future games
-- validation of how much those lineup features improve pregame prediction performance once live lineup data exists
+- automated third-party projected-lineup ingestion beyond manual imports and confirmed MLB boxscore lineups
+- broader validation of how much those lineup features improve pregame prediction performance across more saved spec families
 
 ## 11. Stronger opponent strikeout-rate features
 
-Partially started in the pilot, but not finished:
+Completed:
 
-- last-5 opponent K features exist
-- last-5 opponent features now exist on the expanded multi-season table for both overall and handedness-specific windows
+- opponent feature generation now lives in [src/k_machine/features/opponent.py](/Users/maxxe/VSCode/Projects/k-machine/src/k_machine/features/opponent.py) and is reused by both corpus augmentation and live prediction
+- last-10 opponent features now exist for strikeouts, plate appearances, K rate, whiff rate, CSW rate, first-pitch strike rate, and pitcher-facing K rate in both overall and handedness-specific windows
+- opponent home/away split snapshots now exist with overall and versus-handedness K-rate variants, with minimum prior-game coverage gates before the split rates are exposed
+- the promoted HistGB default now includes a targeted subset of the new opponent features:
+  - `opp_pas_last_10`
+  - `opp_pitcher_k_rate_last_10`
+  - `opp_whiff_rate_last_10`
+  - `opp_pas_vs_hand_last_10`
+  - `opp_pitcher_k_rate_vs_hand_last_10`
+  - `opp_whiff_rate_vs_hand_last_10`
+  - `opp_home_k_rate`
+  - `opp_home_k_rate_vs_hand`
+  - `opp_away_k_rate`
+  - `opp_away_k_rate_vs_hand`
+- the candidate-search report now exists at [outputs/opponent_feature_candidate_search.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/opponent_feature_candidate_search.json)
+- the slice-validation report now exists at [outputs/opponent_feature_validation.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/opponent_feature_validation.json)
 
-Still missing:
+What the validation established:
 
-- last-10 opponent features
-- more robust handedness split features
-- a cleaner dedicated opponent-rate module
+- adding every new opponent feature at once hurt the default holdout slightly, so the full expanded pool was not promoted
+- a narrower 74-feature HistGB mix improved overall holdout performance from `MAE 1.8138 / RMSE 2.2928` to `MAE 1.8119 / RMSE 2.2892`
+- the promoted gains are concentrated more on opponent-away matchups, right-handed starters, and mid-season windows, while left-handed home matchups remain a weaker slice
 
 ## 12. Historical backtesting workflow
 
@@ -394,9 +424,8 @@ Partially completed:
 
 Still missing:
 
-- local export or saved slate history
-- one-click report generation output
-- fuller handling of TBD or missing-probable games
+- deeper saved-slate history browsing in the app
+- alternate/fallback probable-starter sources beyond the current MLB schedule feed
 
 ## 14. Headshots, logos, and display assets
 
@@ -426,12 +455,15 @@ Still missing:
 
 ## 16. Prediction archive and daily accuracy review
 
-Planned only, not implemented:
+Completed:
 
-- save daily predictions to a local spreadsheet or tabular file
-- automatically compare saved predictions to actual results after the slate date passes
-- compute per-day accuracy summaries
-- expose a UI workflow to inspect prediction accuracy for a chosen day
+- prediction rows from UI and CLI single-matchup and slate flows now archive automatically into [data/predictions/prediction_archive.json](/Users/maxxe/VSCode/Projects/k-machine/data/predictions/prediction_archive.json)
+- archived rows now store request timestamp, prediction kind, saved spec, matchup inputs, prediction outputs, feature snapshot metadata, lineup context, and saved line context
+- archived rows now settle locally against the latest starter table, attaching actual strikeouts, prediction error, ATS result, and realized edge when games are complete
+- archive review reports now exist in [src/k_machine/archive/reporting.py](/Users/maxxe/VSCode/Projects/k-machine/src/k_machine/archive/reporting.py) and can be saved under `outputs/prediction_reviews/`
+- the new CLI review entry point [scripts/review_prediction_archive.py](/Users/maxxe/VSCode/Projects/k-machine/scripts/review_prediction_archive.py) now supports filtered archive summaries and saved review bundles
+- the Flask app now exposes a dedicated archive review page for filtering archived rows by date, pitcher, team, or spec
+- the permanent line-history store, exact ATS edge buckets, and the ATS leaderboard page remain in place and now sit beside the archive layer instead of standing alone
 
 ## 17. Model tuner and saved-spec enhancements
 
@@ -457,24 +489,21 @@ Still missing:
 
 The highest-priority remaining items are:
 
-1. Validate and improve the enriched feature set now that the model is training on the full 2023-2026 corpus.
-2. Strengthen and validate the pitcher-vs-opponent recent-history features on the larger dataset.
-3. Validate lineup-aware batter-versus-pitcher features once live lineup inputs exist.
-4. Strengthen opponent strikeout-rate features, especially by handedness and longer windows.
-5. Build historical backtesting around arbitrary cutoff dates.
-6. Harden the live slate workflow around late probable-starter changes, no-starter/TBD handling, and report/export output.
-7. Add saved prediction archives and daily accuracy review after the slate workflow is stable.
-8. Expand the Model Tuner with comparison tools and deeper experiment controls.
+1. Expand the Model Tuner with comparison tools, walk-forward ranking, and deeper experiment controls.
+2. Improve lineup ingestion further with a dedicated projected-lineup feed instead of only confirmed MLB boxscores and manual imports.
+3. Validate and improve the enriched feature set now that the model is training on the full 2023-2026 corpus.
+4. Strengthen and validate the pitcher-vs-opponent recent-history features on the larger dataset.
+5. Add calibration, probability, and richer market-evaluation layers on top of the point forecast.
+6. Add recurring diagnostics and data-quality checks before future promotions.
 
 ## Recommended Next Build Step
 
 The next practical implementation step should be:
 
-1. add live projected-lineup ingestion so the new lineup-aware training features can be used pregame
-2. add longer-window opponent strikeout features such as last-10 overall and last-10 versus handedness
-3. build a historical backtest view around arbitrary cutoff dates so predictions can be checked against actual starts
-4. tighten the daily slate workflow around missing or TBD probable starters and export/report output
-5. keep the corpus builder as the standard refresh path before retraining
+1. expand the model-tuning surface into richer experiment management, walk-forward ranking, and saved-spec comparison
+2. keep the corpus builder as the standard refresh path before retraining
+3. improve projected-lineup ingestion beyond confirmed MLB boxscores and manual imports
+4. deepen validation on the promoted opponent and lineup feature set with backtests and market-oriented review
 
 ## Files Added In This Scaffolding Pass
 

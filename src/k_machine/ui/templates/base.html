@@ -4,20 +4,34 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}K-Machine{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
   </head>
-  <body>
+  <body class="page-{{ active_page if active_page else 'app' }}">
+    <div class="chrome-grid" aria-hidden="true"></div>
     <header class="topbar-shell">
       <nav class="topbar">
-        <a class="brandmark" href="{{ url_for('index') }}">K-Machine</a>
+        <a class="brandmark" href="{{ url_for('index') }}">
+          <span class="brandmark-kicker">K-Machine</span>
+          <span class="brandmark-detail">Local MLB strikeout intelligence</span>
+        </a>
+        <div class="topbar-status">
+          <span class="status-chip">Local Runtime</span>
+          <span class="status-copy">Data through {{ source_max_date|human_date }}</span>
+        </div>
         <div class="nav-links">
           <a class="{% if active_page == 'home' %}active{% endif %}" href="{{ url_for('index') }}">Workbench</a>
           <a class="{% if active_page == 'slate' %}active{% endif %}" href="{{ url_for('slate_page') }}">Slate</a>
+          <a class="{% if active_page == 'archive' %}active{% endif %}" href="{{ url_for('archive_page') }}">Archive</a>
+          <a class="{% if active_page == 'backtests' %}active{% endif %}" href="{{ url_for('backtests_page') }}">Backtests</a>
           <a class="{% if active_page == 'model_tuner' %}active{% endif %}" href="{{ url_for('model_tuner_page') }}">Model Tuner</a>
+          <a class="{% if active_page == 'leaderboard' %}active{% endif %}" href="{{ url_for('leaderboard_page') }}">Leaderboard</a>
         </div>
       </nav>
     </header>
-    {% block body %}{% endblock %}
+    <div class="page-frame">
+      {% block body %}{% endblock %}
+    </div>
     <script src="{{ url_for('static', filename='nav.js') }}"></script>
     <script src="{{ url_for('static', filename='scroll-restore.js') }}"></script>
     <script src="{{ url_for('static', filename='sync-banner.js') }}"></script>

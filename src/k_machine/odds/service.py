@@ -10,7 +10,7 @@ import requests
 
 from k_machine.config import ATS_EDGE_THRESHOLDS, MLB_TEAM_ALIASES
 from k_machine.features.baseline import resolve_pitcher_name
-from k_machine.odds.cache import load_line_cache, upsert_line_quotes
+from k_machine.odds.cache import load_line_cache, load_selected_lines, persist_line_quotes
 
 
 ODDS_API_BASE_URL = "https://api.the-odds-api.com/v4"
@@ -106,6 +106,47 @@ def _quotes_for_matchup(
     ]
 
 
+def _selected_line_for_matchup(
+    selected_lines: list[dict],
+    game_date: pd.Timestamp,
+    pitcher: str,
+    opponent_team: str,
+    home_start: bool,
+) -> dict | None:
+    key = line_matchup_key(game_date, pitcher, opponent_team, home_start)
+    for line in selected_lines:
+        if line_matchup_key(
+            pd.to_datetime(line["game_date"]),
+            str(line["pitcher"]),
+            str(line["opponent_team"]),
+            bool(line["home_start"]),
+        ) == key:
+            return line
+    return None
+
+
+def _filter_unsaved_matchups(
+    matchups: Iterable[MatchupRequest],
+    *,
+    selected_lines: list[dict] | None = None,
+) -> tuple[list[MatchupRequest], list[MatchupRequest]]:
+    available_selected_lines = selected_lines if selected_lines is not None else load_selected_lines()
+    missing: list[MatchupRequest] = []
+    saved: list[MatchupRequest] = []
+    for matchup in matchups:
+        if _selected_line_for_matchup(
+            selected_lines=available_selected_lines,
+            game_date=matchup.game_date,
+            pitcher=matchup.pitcher,
+            opponent_team=matchup.opponent_team,
+            home_start=matchup.home_start,
+        ) is not None:
+            saved.append(matchup)
+        else:
+            missing.append(matchup)
+    return missing, saved
+
+
 def summarize_line_quotes(quotes: list[dict]) -> dict | None:
     if not quotes:
         return None
@@ -139,6 +180,16 @@ def matchup_has_cached_quotes(
     home_start: bool,
     source_prefix: str | None = None,
 ) -> bool:
+    selected_line = _selected_line_for_matchup(
+        selected_lines=load_selected_lines(),
+        game_date=game_date,
+        pitcher=pitcher,
+        opponent_team=opponent_team,
+        home_start=home_start,
+    )
+    if selected_line is not None:
+        return True
+
     quotes = _quotes_for_matchup(
         quotes=load_line_cache(),
         game_date=game_date,
@@ -247,6 +298,15 @@ def find_cached_line_summary(
     opponent_team: str,
     home_start: bool,
 ) -> dict | None:
+    selected_line = _selected_line_for_matchup(
+        selected_lines=load_selected_lines(),
+        game_date=game_date,
+        pitcher=pitcher,
+        opponent_team=opponent_team,
+        home_start=home_start,
+    )
+    if selected_line is not None:
+        return selected_line
     quotes = _quotes_for_matchup(
         quotes=load_line_cache(),
         game_date=game_date,
@@ -404,7 +464,10 @@ def refresh_live_lines_for_matchups(
         return OddsFetchSummary(len(matchups), 0, 0, 0, 0)
 
     target_matchups = list(matchups)
-    skipped_cached = 0
+    target_matchups, saved_matchups = _filter_unsaved_matchups(target_matchups)
+    skipped_cached = len(saved_matchups)
+    if not target_matchups:
+        return OddsFetchSummary(len(matchups), 0, skipped_cached, 0, 0)
     if not force_refresh:
         target_matchups, cached_matchups = filter_missing_cached_matchups(
             target_matchups,
@@ -448,7 +511,7 @@ def refresh_live_lines_for_matchups(
             all_quotes.extend(_extract_contextualized_quotes(matchup, event, fetched_event_props[event_id]))
 
     if all_quotes:
-        upsert_line_quotes(all_quotes)
+        persist_line_quotes(all_quotes)
     unique_fetched_matchups = {
         line_matchup_key(quote["game_date"], quote["pitcher"], quote["opponent_team"], bool(quote["home_start"]))
         for quote in all_quotes
@@ -476,7 +539,10 @@ def backfill_historical_lines_for_matchups(
         return OddsFetchSummary(len(matchups), 0, 0, 0, 0)
 
     target_matchups = list(matchups)
-    skipped_cached = 0
+    target_matchups, saved_matchups = _filter_unsaved_matchups(target_matchups)
+    skipped_cached = len(saved_matchups)
+    if not target_matchups:
+        return OddsFetchSummary(len(matchups), 0, skipped_cached, 0, 0)
     if not force_refresh:
         target_matchups, cached_matchups = filter_missing_cached_matchups(
             target_matchups,
@@ -536,7 +602,7 @@ def backfill_historical_lines_for_matchups(
     for quote in all_quotes:
         quote["source"] = "the_odds_api_historical"
     if all_quotes:
-        upsert_line_quotes(all_quotes)
+        persist_line_quotes(all_quotes)
     unique_fetched_matchups = {
         line_matchup_key(quote["game_date"], quote["pitcher"], quote["opponent_team"], bool(quote["home_start"]))
         for quote in all_quotes
@@ -733,7 +799,7 @@ def build_ats_metrics(
     thresholds: list[float] | None = None,
 ) -> dict:
     thresholds = thresholds or ATS_EDGE_THRESHOLDS
-    cache_quotes = load_line_cache()
+    selected_lines = load_selected_lines()
     if evaluation_rows.empty:
         return {
             "line_coverage": 0.0,
@@ -746,14 +812,12 @@ def build_ats_metrics(
     test_frame["prediction"] = pd.Series(predictions, index=test_frame.index, dtype=float)
     comparisons: list[dict] = []
     for row in test_frame.itertuples(index=False):
-        line_summary = summarize_line_quotes(
-            _quotes_for_matchup(
-                quotes=cache_quotes,
-                game_date=row.game_date,
-                pitcher=row.player_name,
-                opponent_team=row.batting_team,
-                home_start=bool(row.home_start),
-            )
+        line_summary = _selected_line_for_matchup(
+            selected_lines=selected_lines,
+            game_date=row.game_date,
+            pitcher=row.player_name,
+            opponent_team=row.batting_team,
+            home_start=bool(row.home_start),
         )
         if line_summary is None:
             continue

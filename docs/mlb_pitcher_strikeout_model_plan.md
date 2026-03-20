@@ -21,12 +21,15 @@ The system should:
 - Data processing: `pandas`, `numpy`
 - Baseline and production-first model: `scikit-learn`
 - Candidate model family: gradient-boosted tabular regression, starting with `HistGradientBoostingRegressor`
+- Experimental search layer to evaluate later: `H2O AutoML` over the same engineered feature table
 - Storage: local parquet and CSV files
 - UI options:
   - CLI for direct scripted prediction and testing
   - App UI for user selection of pitcher and opponent team
 
 TensorFlow and PyTorch should be treated as optional later experiments, not the first implementation. This problem is tabular and medium-sized, so `scikit-learn` is the fastest way to get a reliable local system running.
+
+`H2O AutoML` is a viable later experiment for this project because it can search multiple strong tabular model families on regression problems, supports observation weights, and can run Poisson-style count modeling. It should remain a later experiment instead of the first production runtime because it introduces an H2O/JVM server lifecycle, a separate model-artifact format, and additional scoring/runtime integration work compared with the current lightweight `scikit-learn` path.
 
 ## Core Modeling Principle
 
@@ -109,9 +112,13 @@ Create rolling features over the pitcher’s recent starts:
 
 - strikeouts in last 3 starts
 - strikeouts in last 5 starts
+- strikeouts per inning in last 3 starts
+- strikeouts per inning in last 5 starts
 - K rate in last 3 starts
 - K rate in last 5 starts
 - K-BB rate in last 5 starts
+- innings pitched per start in last 3 starts
+- innings pitched per start in last 5 starts
 - batters faced in last 3 starts
 - batters faced in last 5 starts
 - pitches thrown in last 3 starts
@@ -151,6 +158,17 @@ Reason:
 
 - These features help the model distinguish sustainable strikeout skill from short-term box-score noise.
 
+Add handedness-focused pitcher skill features where coverage is sufficient:
+
+- pitcher strikeout rate versus right-handed batters
+- pitcher strikeout rate versus left-handed batters
+- pitcher whiff rate versus right-handed batters
+- pitcher whiff rate versus left-handed batters
+- recent left-handed batter share faced
+- recent right-handed batter share faced
+
+These should be tested together with lineup handedness percentages so the model can learn whether a pitcher’s platoon profile matches the expected opposing lineup rather than treating each split in isolation.
+
 ## 5. Opponent team strikeout features
 
 These are required.
@@ -159,6 +177,7 @@ Pull or derive team strikeout tendencies from recent offensive performance.
 
 Include:
 
+- team strikeout rate overall
 - team strikeouts per game over last 5 games
 - team strikeouts per game over last 10 games
 - team plate appearances over last 5 games
@@ -168,19 +187,37 @@ Include:
 - team CSW seen over last 5 games if derivable from pitch-level data
 - team strikeout tendency versus right-handed pitchers
 - team strikeout tendency versus left-handed pitchers
+- team home strikeout rate
+- team away strikeout rate
+- team home strikeout tendency versus right-handed pitchers
+- team home strikeout tendency versus left-handed pitchers
+- team away strikeout tendency versus right-handed pitchers
+- team away strikeout tendency versus left-handed pitchers
 
 Preferred opponent features:
 
+- `opp_k_rate_overall`
 - `opp_k_rate_last_5`
 - `opp_k_rate_last_10`
 - `opp_k_rate_vs_hand_last_5`
 - `opp_k_rate_vs_hand_last_10`
 - `opp_strikeouts_last_5`
 - `opp_strikeouts_vs_hand_last_5`
+- `opp_home_k_rate`
+- `opp_away_k_rate`
+- `opp_home_k_rate_vs_hand`
+- `opp_away_k_rate_vs_hand`
 
 Reason:
 
 - Opposing team strikeout behavior is one of the most important matchup signals and must be present in both training and prediction pipelines.
+
+Current implementation note:
+
+- opponent feature generation now lives in `src/k_machine/features/opponent.py`
+- the live and training paths now share last-10 overall and same-hand opponent windows for strikeouts, plate appearances, K rate, whiff rate, CSW rate, first-pitch strike rate, and pitcher-facing K rate
+- the promoted HistGB default now also uses targeted home/away opponent K-rate splits plus same-hand variants
+- the current validation and candidate-search artifacts for this feature track live in `outputs/opponent_feature_validation.json` and `outputs/opponent_feature_candidate_search.json`
 
 ## 6. Pitcher-versus-opponent history features
 
@@ -229,11 +266,20 @@ Potential later additions:
 - weather
 - umpire
 - projected lineup strikeout rate
+- projected lineup left-handed batter share
+- projected lineup right-handed batter share
+- projected lineup strikeout tendency by handedness
 
 Current implementation note:
 
 - historical training rows now already include lineup-aware batter-versus-pitcher aggregate features based on the actual starting lineup for that game
-- live projected or confirmed lineup ingestion is still the missing piece before those same lineup features can be used in pregame prediction flows
+- live prediction now supports saved projected or confirmed lineups plus historical actual lineups inferred from cached Statcast
+- saved specs should remain lineup-agnostic, with confirmed, projected, or historical actual lineups applied automatically whenever available and with lineup usage surfaced in the UI and CLI
+
+Handedness emphasis note:
+
+- treat opponent home/away splits, opponent RHP/LHP splits, pitcher RHH/LHH strikeout splits, and lineup handedness percentages as one connected matchup family
+- test these features both individually and in grouped ablations because the value is likely in the interaction between the splits
 
 ## Recency Weighting
 
@@ -344,6 +390,7 @@ After the baseline is working, compare:
 
 - `RandomForestRegressor`
 - `XGBoost` or `LightGBM` if later added
+- `H2O AutoML` as a structured experiment over GBM, GLM, XGBoost, DRF/XRT, and stacked ensembles
 - regularized linear model as a simple benchmark
 
 Do not start with a neural network.
@@ -353,6 +400,16 @@ Only consider TensorFlow or PyTorch later if:
 - lineup-level sequence modeling becomes important
 - the project expands to larger multimodal inputs
 - a simple tabular model clearly plateaus
+
+If `H2O AutoML` is added, use it with these constraints:
+
+- Keep the current Python feature-engineering pipeline as the source of truth and only hand the finished feature table into H2O.
+- Preserve recency weighting through an observation-weight column so H2O runs match the current training philosophy.
+- Treat chronological leakage as a hard blocker:
+  - use walk-forward splits or explicit time-based validation and leaderboard frames
+  - if cross-validation is used, drive it with a time-aware fold assignment rather than randomized default folds
+- Use fixed `max_models`, a fixed seed, and initially exclude deep learning so experiments stay reproducible and aligned with the local tabular use case.
+- Only promote an H2O-backed spec if it beats the strongest saved `HistGradientBoostingRegressor` family on the same walk-forward/backtest metrics and the runtime overhead is acceptable for local CLI/UI prediction.
 
 ## Pipeline Implementation Steps
 
@@ -523,6 +580,8 @@ Track:
 - MAE by pitcher tier
 - MAE by opponent team
 - error by handedness
+- error by home/away split
+- error by pitcher-handedness and lineup-handedness bucket
 - error by strikeout range bucket
 - calibration for 4+, 6+, 8+, 10+ strikeout thresholds
 
@@ -547,6 +606,8 @@ Strong early features from the 2024 prototype include:
 - recent pitcher strikeouts
 - recent batters faced
 - recent pitches thrown
+- pitcher strikeouts per inning
+- pitcher innings pitched per start
 - recent whiff rate
 - recent CSW rate
 - recent average velocity
@@ -587,11 +648,16 @@ Current implemented behavior:
 5. a separate custom slate runner can still project an arbitrary calendar date with selected saved specs
 6. the slate UI now shares the same saved-spec runtime model as the workbench and CLI
 
+Implemented now:
+
+1. slate CSV and JSON export from the UI
+2. one-click local slate report saves under the output archive
+3. warning-state handling for TBD/missing probable starters, doubleheaders, and schedule-source notes
+
 Still planned:
 
-1. generate a saved report or export for the slate
-2. archive daily slate outputs locally
-3. improve handling for TBD or late-changing probable starters
+1. archive browsing/review of saved slate outputs inside the app
+2. alternate/fallback probable-starter sources
 
 Preferred output options:
 
@@ -653,6 +719,8 @@ Later improvements to consider:
 - deeper betting-line comparisons beyond the current same-day/next-day gated workflow
 - prediction intervals and probability distributions
 - top comparable historical starts
+- permanent saved line-history accumulation for every pulled or imported strikeout prop line
+- ATS leaderboards by saved spec and by edge-to-line bucket
 
 ## 24. Prediction archive and accuracy tracking
 
@@ -667,12 +735,40 @@ Future work should add a local prediction archive that:
 5. computes per-day accuracy summaries
 6. exposes a UI feature that lets the user review accuracy on a selected past day
 
+Future work should also add a permanent local strikeout-line history store that:
+
+Current implementation note:
+
+- the permanent raw quote history store, selected-line store, one-time matchup protection, and a first ATS leaderboard page are now implemented
+- prediction archive rows, settlement archiving, ROI accounting, and deeper leaderboard drill-downs are still future work
+
+Future work should continue from that base by ensuring the system:
+
+1. saves every pulled or imported line forever rather than treating line data as temporary cache only
+2. records pitcher, game, market, source, bookmaker, line value, and pull/import timestamp
+3. uses a one-time line selection rule so once a line has been pulled for a pitcher in a game, that matchup is not requested from the provider again
+4. grades saved predictions against that saved local line history rather than spending new provider credits later
+5. supports ATS leaderboard rollups for:
+   - all time
+   - last 30 days
+   - last 7 days
+   - last 1 day
+6. groups ATS performance into exact edge buckets:
+   - `0.01-0.50`
+   - `0.51-1.00`
+   - `1.01-2.00`
+   - `2.01-4.00`
+   - `4.01+`
+7. exposes a dedicated saved-spec leaderboard page for ATS performance and sample-size review
+
 Preferred future outputs:
 
 - local spreadsheet or CSV history
 - per-day accuracy summary
 - model error breakdown by slate
 - historical audit trail of projections versus outcomes
+- ATS leaderboard by saved spec
+- ATS win-rate and ROI breakdown by edge bucket
 
 ## 25. Packaged macOS app and DMG distribution
 
@@ -787,9 +883,11 @@ This desktop packaging work should happen after the local web app, model workflo
 2. Expand the dataset from the 2024 pilot to a multi-season table.
 3. Add recency sample weighting.
 4. Add pitcher-vs-opponent recent-history features.
-5. Add stronger opponent strikeout-rate features overall and by handedness.
-6. Build the train/save/load model workflow.
-7. Build the CLI prediction path.
-8. Build the app prediction path with default live cutoff and developer mode.
-9. Add historical backtesting utilities.
-10. Add daily slate automation and report generation later.
+5. Add stronger opponent strikeout-rate features overall, by handedness, and by home/away split.
+6. Add pitcher workload-efficiency features such as strikeouts per inning and innings pitched per start.
+7. Add pitcher-vs-batter-handedness strikeout splits and test them jointly with lineup handedness percentages.
+8. Build the train/save/load model workflow.
+9. Build the CLI prediction path.
+10. Build the app prediction path with default live cutoff and developer mode.
+11. Add historical backtesting utilities.
+12. Add daily slate automation and report generation later.

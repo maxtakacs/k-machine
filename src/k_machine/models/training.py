@@ -20,7 +20,7 @@ from k_machine.config import (
     DEFAULT_MODEL_TYPE,
     DEFAULT_TRAINING_WINDOW,
 )
-from k_machine.features.baseline import augment_baseline_features, prepare_training_frame, recency_sample_weights
+from k_machine.features.baseline import augment_baseline_features, recency_sample_weights
 from k_machine.odds.service import build_ats_metrics
 
 
@@ -29,6 +29,13 @@ class TrainingArtifacts:
     model_path: Path
     metadata_path: Path
     metrics: dict[str, float | str]
+
+
+@dataclass
+class EvaluationArtifacts:
+    model: object
+    metrics: dict[str, float | str]
+    evaluation_frame: pd.DataFrame
 
 
 def train_baseline_model(
@@ -217,6 +224,30 @@ def train_feature_model(
     model_params: dict[str, object] | None = None,
     test_fraction: float = 0.2,
 ) -> tuple[object, dict[str, float | str]]:
+    evaluation = evaluate_feature_model(
+        starts=starts,
+        selected_features=selected_features,
+        training_cutoff=training_cutoff,
+        decay_constant_days=decay_constant_days,
+        training_window=training_window,
+        model_type=model_type,
+        model_params=model_params,
+        test_fraction=test_fraction,
+    )
+    return evaluation.model, evaluation.metrics
+
+
+def evaluate_feature_model(
+    *,
+    starts: pd.DataFrame,
+    selected_features: list[str],
+    training_cutoff: pd.Timestamp,
+    decay_constant_days: float = 90.0,
+    training_window: str = DEFAULT_TRAINING_WINDOW,
+    model_type: str = DEFAULT_MODEL_TYPE,
+    model_params: dict[str, object] | None = None,
+    test_fraction: float = 0.2,
+) -> EvaluationArtifacts:
     frame = augment_baseline_features(starts)
     required_columns = ["game_date", BASELINE_TARGET] + selected_features
     missing = [column for column in required_columns if column not in frame.columns]
@@ -259,6 +290,24 @@ def train_feature_model(
         ].rename(columns={BASELINE_TARGET: "strikeouts"}),
         predictions=predictions,
     )
+    evaluation_frame = frame.loc[
+        ~train_mask,
+        [
+            "game_date",
+            "game_pk",
+            "player_name",
+            "pitcher",
+            "pitcher_team",
+            "batting_team",
+            "p_throws",
+            "home_start",
+            "month",
+            BASELINE_TARGET,
+        ],
+    ].copy()
+    evaluation_frame["prediction"] = predictions
+    evaluation_frame["abs_error"] = (evaluation_frame["prediction"] - evaluation_frame[BASELINE_TARGET]).abs()
+
     metrics = {
         "model_type": model_type,
         "model_params": (model_params or {}),
@@ -280,4 +329,4 @@ def train_feature_model(
         "test_fraction": float(test_fraction),
         "ats": ats_metrics,
     }
-    return model, metrics
+    return EvaluationArtifacts(model=model, metrics=metrics, evaluation_frame=evaluation_frame.reset_index(drop=True))

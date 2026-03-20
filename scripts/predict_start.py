@@ -12,6 +12,11 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from k_machine.archive.service import (
+    build_single_prediction_archive_rows,
+    build_slate_prediction_archive_rows,
+    persist_prediction_archive_rows,
+)
 from k_machine.config import DEFAULT_MODEL_TYPE, MODEL_CATALOG
 from k_machine.odds.service import build_matchup_line_context, line_context_to_comparison
 from k_machine.predict.service import predict_matchup
@@ -157,26 +162,71 @@ def _run_single_matchup(args: argparse.Namespace, selected_spec_names: list[str]
     for spec_name in selected_spec_names:
         model, metadata = sync_result.models[spec_name]
         model_type = metadata.get("model_type", DEFAULT_MODEL_TYPE)
-        result = predict_matchup(
-            starts=starts,
-            model=model,
-            metadata=metadata,
-            pitcher=args.pitcher,
-            opponent_team=args.team,
-            cutoff_date=cutoff_date,
-            home_start=1 if args.home_start == "home" else 0,
-        )
-        result["developer_mode"] = args.developer_mode
-        result["spec_name"] = spec_name
-        result["model_type"] = model_type
-        result["model_label"] = MODEL_CATALOG[model_type]["label"]
-        if args.compare_lines:
-            result["line_comparison"] = line_context_to_comparison(
-                line_context=line_context or {},
-                predicted_strikeouts=float(result["predicted_strikeouts"]),
-                game_date=cutoff_date,
+        try:
+            result = predict_matchup(
+                starts=starts,
+                model=model,
+                metadata=metadata,
+                pitcher=args.pitcher,
+                opponent_team=args.team,
+                cutoff_date=cutoff_date,
+                home_start=1 if args.home_start == "home" else 0,
             )
+            result["developer_mode"] = args.developer_mode
+            result["spec_name"] = spec_name
+            result["model_type"] = model_type
+            result["model_label"] = MODEL_CATALOG[model_type]["label"]
+            result["error"] = None
+            if args.compare_lines:
+                result["line_comparison"] = line_context_to_comparison(
+                    line_context=line_context or {},
+                    predicted_strikeouts=float(result["predicted_strikeouts"]),
+                    game_date=cutoff_date,
+                )
+        except Exception as exc:  # noqa: BLE001
+            result = {
+                "pitcher": args.pitcher,
+                "pitcher_team": None,
+                "opponent_team": args.team.upper(),
+                "cutoff_date": cutoff_date.strftime("%Y-%m-%d"),
+                "home_start": bool(1 if args.home_start == "home" else 0),
+                "predicted_strikeouts": None,
+                "feature_row": {},
+                "model_metrics": metadata.get("metrics", {}),
+                "developer_mode": args.developer_mode,
+                "spec_name": spec_name,
+                "model_type": model_type,
+                "model_label": MODEL_CATALOG[model_type]["label"],
+                "lineup": {
+                    "available": False,
+                    "status": "error",
+                    "source": "none",
+                    "message": str(exc),
+                    "hitters": [],
+                    "used_lineup_features": False,
+                    "lineup_feature_count": 0,
+                    "lineup_feature_values": {},
+                },
+                "line_comparison": None,
+                "error": str(exc),
+            }
         results.append(result)
+    if results and not args.developer_mode:
+        try:
+            archive_rows = build_single_prediction_archive_rows(
+                results=results,
+                pitcher=args.pitcher,
+                opponent_team=args.team,
+                cutoff_date=cutoff_date,
+                home_start=bool(1 if args.home_start == "home" else 0),
+                compare_to_line_requested=args.compare_lines,
+                developer_mode=args.developer_mode,
+                request_origin="cli",
+            )
+            archive_status = persist_prediction_archive_rows(starts=starts, new_rows=archive_rows)
+            print(json.dumps({"archive": archive_status}, indent=2))
+        except Exception as exc:  # noqa: BLE001
+            print(json.dumps({"archive_warning": str(exc)}, indent=2))
     print(json.dumps({"results": results, "selected_specs": selected_spec_names}, indent=2))
 
 
@@ -215,6 +265,16 @@ def _run_slate_mode(args: argparse.Namespace, selected_spec_names: list[str]) ->
     else:
         print(json.dumps({"message": "No upcoming games could be found."}, indent=2))
 
+    archive_rows = build_slate_prediction_archive_rows(
+        slate_result=slate_result,
+        request_origin="cli",
+    )
+    if archive_rows:
+        try:
+            archive_status = persist_prediction_archive_rows(starts=starts, new_rows=archive_rows)
+            print(json.dumps({"archive": archive_status}, indent=2))
+        except Exception as exc:  # noqa: BLE001
+            print(json.dumps({"archive_warning": str(exc)}, indent=2))
     print(json.dumps({"slate": slate_result}, indent=2))
 
 

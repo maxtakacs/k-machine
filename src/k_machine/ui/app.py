@@ -6,8 +6,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
-from flask import Flask, redirect, render_template, request, url_for
+from flask import Flask, Response, redirect, render_template, request, url_for
 
+from k_machine.archive.reporting import save_prediction_review_bundle
+from k_machine.archive.service import (
+    build_prediction_archive_review,
+    build_single_prediction_archive_rows,
+    build_slate_prediction_archive_rows,
+    load_prediction_archive,
+    persist_prediction_archive_rows,
+    settle_prediction_archive_rows,
+)
+from k_machine.backtest.reporting import save_backtest_report_bundle
+from k_machine.backtest.service import run_historical_backtest
 from k_machine.config import (
     DEFAULT_MODEL_TYPE,
     FEATURE_CATALOG,
@@ -17,13 +28,15 @@ from k_machine.config import (
 )
 from k_machine.dates import human_date
 from k_machine.models.training import save_trained_model, train_feature_model
+from k_machine.odds.leaderboard import build_ats_leaderboard
 from k_machine.odds.service import (
     build_matchup_line_context,
     line_comparison_allowed_for_date,
     line_context_to_comparison,
 )
-from k_machine.predict.service import predict_matchup
+from k_machine.predict.service import load_model_bundle, predict_matchup
 from k_machine.runtime.sync import ensure_runtime_current
+from k_machine.slate.reporting import save_slate_report_bundle, slate_report_csv_bytes, slate_report_json_bytes
 from k_machine.slate.service import preview_daily_slate, project_daily_slate
 from k_machine.tuning.specs import (
     default_model_params,
@@ -202,6 +215,14 @@ def create_app() -> Flask:
         active_spec_name = str(active_spec.get("name", "active"))
         saved_specs = current_saved_specs()
         selected_spec_names = [active_spec_name]
+        archive_rows = load_prediction_archive()
+        latest_archive_date = app_state.source_max_date
+        if archive_rows:
+            latest_archive_date = max(
+                pd.to_datetime(row.get("game_date"))
+                for row in archive_rows
+                if row.get("game_date")
+            )
         return {
             "pitchers": app_state.pitchers,
             "teams": app_state.teams,
@@ -213,6 +234,7 @@ def create_app() -> Flask:
             "error": None,
             "warning": None,
             "slate_warning": None,
+            "slate_report_message": None,
             "form": {
                 "pitcher": "",
                 "team": "",
@@ -231,6 +253,26 @@ def create_app() -> Flask:
             "slate_preview": None,
             "slate_preview_exact": False,
             "slate_preview_show_banner": True,
+            "backtest_form": {
+                "date_from": app_state.source_max_date.strftime("%Y-%m-%d"),
+                "date_to": app_state.source_max_date.strftime("%Y-%m-%d"),
+                "pitcher": "",
+                "team": "",
+                "compare_to_line": False,
+                "selected_spec_names": selected_spec_names,
+            },
+            "backtest_result": None,
+            "backtest_report_message": None,
+            "archive_form": {
+                "date_from": latest_archive_date.strftime("%Y-%m-%d"),
+                "date_to": latest_archive_date.strftime("%Y-%m-%d"),
+                "pitcher": "",
+                "team": "",
+                "spec_name": "",
+            },
+            "archive_result": None,
+            "archive_report_message": None,
+            "archive_row_count": len(archive_rows),
             "feature_catalog": app_state.feature_catalog,
             "training_windows": TRAINING_WINDOW_PRESETS,
             "model_catalog": MODEL_CATALOG,
@@ -254,6 +296,7 @@ def create_app() -> Flask:
                 "rename_from": active_spec_name,
                 "rename_to": "",
             },
+            "leaderboard_result": None,
         }
 
     def render_home(context: dict) -> str:
@@ -270,6 +313,21 @@ def create_app() -> Flask:
         payload = dict(context)
         payload["active_page"] = "slate"
         return render_template("slate.html", **payload)
+
+    def render_leaderboard(context: dict) -> str:
+        payload = dict(context)
+        payload["active_page"] = "leaderboard"
+        return render_template("leaderboard.html", **payload)
+
+    def render_backtests(context: dict) -> str:
+        payload = dict(context)
+        payload["active_page"] = "backtests"
+        return render_template("backtests.html", **payload)
+
+    def render_archive(context: dict) -> str:
+        payload = dict(context)
+        payload["active_page"] = "archive"
+        return render_template("archive.html", **payload)
 
     def _annotate_preview_navigation(preview: dict) -> dict:
         display_date_value = preview.get("display_date") or preview.get("selected_date") or preview.get("requested_date")
@@ -310,6 +368,142 @@ def create_app() -> Flask:
         context["slate_form"] = slate_form
         return slate_form, preview_date, exact_preview
 
+    def slate_context_from_post(context: dict) -> tuple[str, dict, str, bool]:
+        slate_action = request.form.get("slate_action", "custom")
+        selected_spec_names = normalize_selected_spec_names(
+            request.form.getlist("slate_spec_names"),
+            fallback=context["slate_form"]["selected_spec_names"],
+        )
+        prediction_date = request.form.get("game_date", context["today"]).strip()
+        preview_date = request.form.get("preview_date", context["today"]).strip()
+        preview_exact = request.form.get("preview_exact") == "1"
+        slate_form = {
+            "game_date": prediction_date,
+            "compare_to_line": request.form.get("slate_compare_to_line") == "on",
+            "selected_spec_names": list(dict.fromkeys(selected_spec_names)),
+        }
+        context["slate_form"] = slate_form
+        return slate_action, slate_form, preview_date, preview_exact
+
+    def populate_slate_result(
+        context: dict,
+        *,
+        slate_action: str,
+        slate_form: dict,
+        preview_date: str,
+        preview_exact: bool,
+    ) -> dict:
+        populate_slate_preview(context, preview_date, exact_preview=preview_exact)
+        if slate_action == "preview_analyze":
+            selected_date = pd.to_datetime(request.form.get("analysis_game_date", preview_date))
+            requested_spec_names = [app_state.active_spec_name]
+            compare_to_line = line_comparison_allowed_for_date(selected_date)
+        else:
+            selected_date = pd.to_datetime(slate_form["game_date"])
+            requested_spec_names = slate_form["selected_spec_names"]
+            compare_to_line = (
+                slate_form["compare_to_line"]
+                and line_comparison_allowed_for_date(selected_date)
+            )
+            context["slate_form"]["compare_to_line"] = compare_to_line
+
+        sync_result = ensure_runtime_current(requested_spec_names=requested_spec_names)
+        context["sync_message"] = sync_result.message
+        context["_runtime_starts"] = sync_result.starts
+        slate_result = project_daily_slate(
+            starts=sync_result.starts,
+            model_bundles=sync_result.models,
+            selected_spec_names=requested_spec_names,
+            game_date=selected_date,
+            compare_to_line=compare_to_line,
+            search_upcoming=False,
+        )
+        context["slate_result"] = slate_result
+        if slate_result.get("selected_date"):
+            actual_selected_date = pd.to_datetime(slate_result["selected_date"])
+            if actual_selected_date - pd.Timedelta(days=1) > app_state.source_max_date:
+                context["slate_warning"] = (
+                    f"The automatic cutoff for this slate is "
+                    f"{human_date(actual_selected_date - pd.Timedelta(days=1))}, "
+                    f"but the latest local training data point is {human_date(app_state.source_max_date)}. "
+                    "Any projections will use the latest local data currently cached."
+                )
+        return slate_result
+
+    def populate_backtest_result(context: dict) -> dict:
+        selected_spec_names = normalize_selected_spec_names(
+            request.form.getlist("backtest_spec_names"),
+            fallback=context["backtest_form"]["selected_spec_names"],
+        )
+        backtest_form = {
+            "date_from": request.form.get("date_from", context["backtest_form"]["date_from"]).strip(),
+            "date_to": request.form.get("date_to", context["backtest_form"]["date_to"]).strip(),
+            "pitcher": request.form.get("pitcher", "").strip(),
+            "team": request.form.get("team", "").strip().upper(),
+            "compare_to_line": request.form.get("backtest_compare_to_line") == "on",
+            "selected_spec_names": list(dict.fromkeys(selected_spec_names)),
+        }
+        context["backtest_form"] = backtest_form
+        date_from = pd.to_datetime(backtest_form["date_from"])
+        date_to = pd.to_datetime(backtest_form["date_to"])
+        if date_to > app_state.source_max_date:
+            context["warning"] = (
+                f"The latest local historical row is {human_date(app_state.source_max_date)}. "
+                "Any future dates beyond that cannot be replayed until the corpus advances."
+            )
+
+        sync_result = ensure_runtime_current(requested_spec_names=backtest_form["selected_spec_names"])
+        context["sync_message"] = sync_result.message
+        backtest_result = run_historical_backtest(
+            starts=sync_result.starts,
+            model_bundles=sync_result.models,
+            selected_spec_names=backtest_form["selected_spec_names"],
+            date_from=date_from,
+            date_to=date_to,
+            pitcher=backtest_form["pitcher"] or None,
+            opponent_team=backtest_form["team"] or None,
+            compare_to_line=backtest_form["compare_to_line"],
+        )
+        context["backtest_result"] = backtest_result
+        return backtest_result
+
+    def populate_archive_review(context: dict) -> dict:
+        archive_form = {
+            "date_from": request.form.get("date_from", context["archive_form"]["date_from"]).strip(),
+            "date_to": request.form.get("date_to", context["archive_form"]["date_to"]).strip(),
+            "pitcher": request.form.get("pitcher", "").strip(),
+            "team": request.form.get("team", "").strip().upper(),
+            "spec_name": request.form.get("spec_name", "").strip(),
+        }
+        context["archive_form"] = archive_form
+        archive_rows = load_prediction_archive()
+        context["archive_row_count"] = len(archive_rows)
+        if not archive_rows:
+            context["archive_result"] = build_prediction_archive_review([])
+            return context["archive_result"]
+
+        sync_result = ensure_runtime_current()
+        context["sync_message"] = sync_result.message
+        settled_rows = settle_prediction_archive_rows(starts=sync_result.starts)
+        context["archive_row_count"] = len(settled_rows)
+        review_result = build_prediction_archive_review(
+            settled_rows,
+            date_from=pd.to_datetime(archive_form["date_from"]) if archive_form["date_from"] else None,
+            date_to=pd.to_datetime(archive_form["date_to"]) if archive_form["date_to"] else None,
+            pitcher=archive_form["pitcher"] or None,
+            opponent_team=archive_form["team"] or None,
+            spec_name=archive_form["spec_name"] or None,
+        )
+        context["archive_result"] = review_result
+        return review_result
+
+    def download_response(payload: bytes, *, filename: str, mimetype: str) -> Response:
+        return Response(
+            payload,
+            mimetype=mimetype,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
     @app.get("/")
     def index() -> str:
         return render_home(base_context())
@@ -327,6 +521,77 @@ def create_app() -> Flask:
     @app.get("/model-tuner")
     def model_tuner_page() -> str:
         return render_tuner(base_context())
+
+    @app.get("/leaderboard")
+    def leaderboard_page() -> str:
+        context = base_context()
+        try:
+            trained_specs = [spec for spec in context["saved_specs"] if bool(spec.get("has_trained_model"))]
+            spec_names = [str(spec["name"]) for spec in trained_specs]
+            model_bundles: dict[str, tuple[object, dict]] = {}
+            for spec in trained_specs:
+                spec_name = str(spec["name"])
+                if spec_name == app_state.active_spec_name:
+                    model_bundles[spec_name] = (app_state.active_model, app_state.active_metadata)
+                    continue
+                model_type = normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE))
+                model_path, metadata_path = spec_model_artifact_paths(spec_name, model_type)
+                try:
+                    model_bundles[spec_name] = load_model_bundle(model_path, metadata_path)
+                except FileNotFoundError:
+                    continue
+
+            skipped_specs = [
+                str(spec["name"])
+                for spec in context["saved_specs"]
+                if not bool(spec.get("has_trained_model"))
+            ]
+            context["sync_message"] = (
+                app_state.sync_message
+                if not skipped_specs
+                else (
+                    f"{app_state.sync_message} "
+                    "Skipped leaderboard grading for specs without trained artifacts: "
+                    f"{', '.join(skipped_specs)}."
+                )
+            )
+            context["leaderboard_result"] = build_ats_leaderboard(
+                starts=app_state.starts,
+                model_bundles=model_bundles,
+                spec_names=spec_names,
+            )
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_leaderboard(context)
+
+    @app.get("/backtests")
+    def backtests_page() -> str:
+        return render_backtests(base_context())
+
+    @app.get("/archive")
+    def archive_page() -> str:
+        context = base_context()
+        try:
+            archive_rows = load_prediction_archive()
+            if archive_rows:
+                sync_result = ensure_runtime_current()
+                context["sync_message"] = sync_result.message
+                settled_rows = settle_prediction_archive_rows(starts=sync_result.starts)
+                context["archive_row_count"] = len(settled_rows)
+                context["archive_result"] = build_prediction_archive_review(
+                    settled_rows,
+                    date_from=pd.to_datetime(context["archive_form"]["date_from"]),
+                    date_to=pd.to_datetime(context["archive_form"]["date_to"]),
+                )
+            else:
+                context["archive_result"] = build_prediction_archive_review([])
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_archive(context)
+
+    @app.get("/favicon.ico")
+    def favicon() -> object:
+        return redirect(url_for("static", filename="favicon.svg"), code=302)
 
     @app.get("/tuner")
     def legacy_model_tuner_page() -> str:
@@ -376,28 +641,75 @@ def create_app() -> Flask:
                 )
             for spec_name in form["selected_spec_names"]:
                 model, metadata = sync_result.models[spec_name]
-                prediction = predict_matchup(
-                    starts=sync_result.starts,
-                    model=model,
-                    metadata=metadata,
-                    pitcher=form["pitcher"],
-                    opponent_team=form["team"],
-                    cutoff_date=cutoff_date,
-                    home_start=1 if form["home_start"] == "home" else 0,
-                )
-                prediction["developer_mode"] = form["developer_mode"]
-                prediction["spec_name"] = spec_name
-                prediction["model_type"] = metadata.get("model_type", DEFAULT_MODEL_TYPE)
-                prediction["model_label"] = MODEL_CATALOG[prediction["model_type"]]["label"]
-                if compare_to_line:
-                    prediction["line_comparison"] = line_context_to_comparison(
-                        line_context=line_context or {},
-                        predicted_strikeouts=float(prediction["predicted_strikeouts"]),
-                        game_date=cutoff_date,
+                try:
+                    prediction = predict_matchup(
+                        starts=sync_result.starts,
+                        model=model,
+                        metadata=metadata,
+                        pitcher=form["pitcher"],
+                        opponent_team=form["team"],
+                        cutoff_date=cutoff_date,
+                        home_start=1 if form["home_start"] == "home" else 0,
                     )
+                    prediction["developer_mode"] = form["developer_mode"]
+                    prediction["spec_name"] = spec_name
+                    prediction["model_type"] = metadata.get("model_type", DEFAULT_MODEL_TYPE)
+                    prediction["model_label"] = MODEL_CATALOG[prediction["model_type"]]["label"]
+                    prediction["error"] = None
+                    if compare_to_line:
+                        prediction["line_comparison"] = line_context_to_comparison(
+                            line_context=line_context or {},
+                            predicted_strikeouts=float(prediction["predicted_strikeouts"]),
+                            game_date=cutoff_date,
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    model_type = metadata.get("model_type", DEFAULT_MODEL_TYPE)
+                    prediction = {
+                        "pitcher": form["pitcher"],
+                        "pitcher_team": None,
+                        "opponent_team": form["team"],
+                        "cutoff_date": cutoff_date.strftime("%Y-%m-%d"),
+                        "home_start": bool(1 if form["home_start"] == "home" else 0),
+                        "predicted_strikeouts": None,
+                        "feature_row": {},
+                        "model_metrics": metadata.get("metrics", {}),
+                        "developer_mode": form["developer_mode"],
+                        "spec_name": spec_name,
+                        "model_type": model_type,
+                        "model_label": MODEL_CATALOG[model_type]["label"],
+                        "lineup": {
+                            "available": False,
+                            "status": "error",
+                            "source": "none",
+                            "message": str(exc),
+                            "hitters": [],
+                            "used_lineup_features": False,
+                            "lineup_feature_count": 0,
+                            "lineup_feature_values": {},
+                        },
+                        "line_comparison": None,
+                        "error": str(exc),
+                    }
                 results.append(prediction)
             context["results"] = results
             context["result"] = results[0] if len(results) == 1 else None
+            if results and not form["developer_mode"]:
+                try:
+                    archive_rows = build_single_prediction_archive_rows(
+                        results=results,
+                        pitcher=form["pitcher"],
+                        opponent_team=form["team"],
+                        cutoff_date=cutoff_date,
+                        home_start=bool(1 if form["home_start"] == "home" else 0),
+                        compare_to_line_requested=form["compare_to_line"],
+                        developer_mode=form["developer_mode"],
+                        request_origin="ui",
+                    )
+                    persist_prediction_archive_rows(starts=sync_result.starts, new_rows=archive_rows)
+                except Exception as archive_exc:  # noqa: BLE001
+                    context["warning"] = context["warning"] or (
+                        f"The prediction ran, but archive capture failed: {archive_exc}"
+                    )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
 
@@ -406,60 +718,128 @@ def create_app() -> Flask:
     @app.post("/slate")
     def slate() -> str:
         context = base_context()
-        slate_action = request.form.get("slate_action", "custom")
-        selected_spec_names = normalize_selected_spec_names(
-            request.form.getlist("slate_spec_names"),
-            fallback=context["slate_form"]["selected_spec_names"],
-        )
-        prediction_date = request.form.get("game_date", context["today"]).strip()
-        preview_date = request.form.get("preview_date", context["today"]).strip()
-        preview_exact = request.form.get("preview_exact") == "1"
-        slate_form = {
-            "game_date": prediction_date,
-            "compare_to_line": request.form.get("slate_compare_to_line") == "on",
-            "selected_spec_names": list(dict.fromkeys(selected_spec_names)),
-        }
-        context["slate_form"] = slate_form
-
         try:
-            populate_slate_preview(context, preview_date, exact_preview=preview_exact)
-            if slate_action == "preview_analyze":
-                selected_date = pd.to_datetime(request.form.get("analysis_game_date", preview_date))
-                requested_spec_names = [app_state.active_spec_name]
-                compare_to_line = line_comparison_allowed_for_date(selected_date)
-            else:
-                selected_date = pd.to_datetime(slate_form["game_date"])
-                requested_spec_names = slate_form["selected_spec_names"]
-                compare_to_line = (
-                    slate_form["compare_to_line"]
-                    and line_comparison_allowed_for_date(selected_date)
-                )
-                context["slate_form"]["compare_to_line"] = compare_to_line
-
-            sync_result = ensure_runtime_current(requested_spec_names=requested_spec_names)
-            context["sync_message"] = sync_result.message
-            slate_result = project_daily_slate(
-                starts=sync_result.starts,
-                model_bundles=sync_result.models,
-                selected_spec_names=requested_spec_names,
-                game_date=selected_date,
-                compare_to_line=compare_to_line,
-                search_upcoming=False,
+            slate_action, slate_form, preview_date, preview_exact = slate_context_from_post(context)
+            slate_result = populate_slate_result(
+                context,
+                slate_action=slate_action,
+                slate_form=slate_form,
+                preview_date=preview_date,
+                preview_exact=preview_exact,
             )
-            context["slate_result"] = slate_result
-            if slate_result.get("selected_date"):
-                actual_selected_date = pd.to_datetime(slate_result["selected_date"])
-                if actual_selected_date - pd.Timedelta(days=1) > app_state.source_max_date:
-                    context["slate_warning"] = (
-                        f"The automatic cutoff for this slate is "
-                        f"{human_date(actual_selected_date - pd.Timedelta(days=1))}, "
-                        f"but the latest local training data point is {human_date(app_state.source_max_date)}. "
-                        "Any projections will use the latest local data currently cached."
+            archive_rows = build_slate_prediction_archive_rows(
+                slate_result=slate_result,
+                request_origin="ui",
+            )
+            if archive_rows:
+                try:
+                    persist_prediction_archive_rows(
+                        starts=context.get("_runtime_starts", app_state.starts),
+                        new_rows=archive_rows,
+                    )
+                except Exception as archive_exc:  # noqa: BLE001
+                    context["slate_warning"] = context["slate_warning"] or (
+                        f"The slate projection ran, but archive capture failed: {archive_exc}"
                     )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
 
         return render_slate(context)
+
+    @app.post("/slate/export/json")
+    def slate_export_json() -> Response:
+        context = base_context()
+        slate_action, slate_form, preview_date, preview_exact = slate_context_from_post(context)
+        slate_result = populate_slate_result(
+            context,
+            slate_action=slate_action,
+            slate_form=slate_form,
+            preview_date=preview_date,
+            preview_exact=preview_exact,
+        )
+        payload, filename = slate_report_json_bytes(slate_result, context["saved_spec_lookup"])
+        return download_response(payload, filename=filename, mimetype="application/json")
+
+    @app.post("/slate/export/csv")
+    def slate_export_csv() -> Response:
+        context = base_context()
+        slate_action, slate_form, preview_date, preview_exact = slate_context_from_post(context)
+        slate_result = populate_slate_result(
+            context,
+            slate_action=slate_action,
+            slate_form=slate_form,
+            preview_date=preview_date,
+            preview_exact=preview_exact,
+        )
+        payload, filename = slate_report_csv_bytes(slate_result)
+        return download_response(payload, filename=filename, mimetype="text/csv")
+
+    @app.post("/slate/save-report")
+    def slate_save_report() -> str:
+        context = base_context()
+        try:
+            slate_action, slate_form, preview_date, preview_exact = slate_context_from_post(context)
+            slate_result = populate_slate_result(
+                context,
+                slate_action=slate_action,
+                slate_form=slate_form,
+                preview_date=preview_date,
+                preview_exact=preview_exact,
+            )
+            saved_report = save_slate_report_bundle(slate_result, context["saved_spec_lookup"])
+            context["slate_report_message"] = (
+                f"Saved slate report {saved_report['report_id']} to {saved_report['directory']} "
+                f"with JSON and CSV outputs."
+            )
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_slate(context)
+
+    @app.post("/backtests")
+    def backtests() -> str:
+        context = base_context()
+        try:
+            populate_backtest_result(context)
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_backtests(context)
+
+    @app.post("/backtests/save-report")
+    def backtests_save_report() -> str:
+        context = base_context()
+        try:
+            backtest_result = populate_backtest_result(context)
+            saved_report = save_backtest_report_bundle(backtest_result, context["saved_spec_lookup"])
+            context["backtest_report_message"] = (
+                f"Saved backtest report {saved_report['report_id']} to {saved_report['directory']} "
+                f"with JSON and CSV outputs."
+            )
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_backtests(context)
+
+    @app.post("/archive")
+    def archive_review() -> str:
+        context = base_context()
+        try:
+            populate_archive_review(context)
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_archive(context)
+
+    @app.post("/archive/save-report")
+    def archive_save_report() -> str:
+        context = base_context()
+        try:
+            review_result = populate_archive_review(context)
+            saved_report = save_prediction_review_bundle(review_result)
+            context["archive_report_message"] = (
+                f"Saved archive review {saved_report['report_id']} to {saved_report['directory']} "
+                f"with JSON and CSV outputs."
+            )
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_archive(context)
 
     @app.post("/feature-tuner/train")
     @app.post("/model-tuner/train")

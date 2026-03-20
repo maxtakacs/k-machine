@@ -1,0 +1,425 @@
+{% extends "base.html" %}
+
+{% block title %}K-Machine Archive{% endblock %}
+
+{% block body %}
+<main class="page-shell single-column">
+  <section class="hero-panel compact-hero">
+    <p class="eyebrow">Prediction Review</p>
+    <h1>Archive</h1>
+    <p class="hero-copy">
+      Review saved predictions, settled results, and line-driven performance from the local archive.
+    </p>
+    <div class="meta-strip">
+      <div>
+        <span class="meta-label">Archived rows</span>
+        <strong>{{ archive_row_count }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Default date</span>
+        <strong>{{ archive_form.date_to|human_date }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Latest local data</span>
+        <strong>{{ source_max_date|human_date }}</strong>
+      </div>
+    </div>
+  </section>
+
+  <section class="app-panel wide-panel">
+    {% if sync_message %}
+    <section class="sync-banner sync-banner-current" data-banner data-sync-banner="auto-refresh">
+      <div class="sync-banner-copy">
+        <strong>Auto refresh</strong>
+        <p data-sync-banner-text>Local corpus and archive settlement are current for review.</p>
+      </div>
+      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-banner-close>
+        <span aria-hidden="true">&times;</span>
+      </button>
+    </section>
+    {% endif %}
+
+    {% if error %}
+    <section class="message error">
+      <strong>Archive error</strong>
+      <p>{{ error }}</p>
+    </section>
+    {% endif %}
+
+    {% if archive_report_message %}
+    <section class="message">
+      <strong>Archive report</strong>
+      <p>{{ archive_report_message }}</p>
+    </section>
+    {% endif %}
+
+    <div class="panel-block no-divider">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Archive Filters</p>
+          <h2>Review rows.</h2>
+        </div>
+        <p class="block-copy">
+          Filter the local archive by game date, pitcher, team, or saved spec.
+        </p>
+      </div>
+
+      <form class="predict-form archive-form" method="post" action="{{ url_for('archive_review') }}">
+        <label>
+          <span>Date From</span>
+          <input type="date" name="date_from" value="{{ archive_form.date_from }}">
+        </label>
+
+        <label>
+          <span>Date To</span>
+          <input type="date" name="date_to" value="{{ archive_form.date_to }}">
+        </label>
+
+        <label>
+          <span>Pitcher</span>
+          <select name="pitcher">
+            <option value="">All pitchers</option>
+            {% for pitcher in pitchers %}
+            <option value="{{ pitcher }}" {% if archive_form.pitcher == pitcher %}selected{% endif %}>{{ pitcher }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>
+          <span>Opponent Team</span>
+          <select name="team">
+            <option value="">All teams</option>
+            {% for team in teams %}
+            <option value="{{ team }}" {% if archive_form.team == team %}selected{% endif %}>{{ team }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label class="archive-spec-field">
+          <span>Saved Spec</span>
+          <select name="spec_name">
+            <option value="">All specs</option>
+            {% for spec in saved_specs %}
+            <option value="{{ spec.name }}" {% if archive_form.spec_name == spec.name %}selected{% endif %}>{{ spec.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <div class="tuner-actions archive-actions">
+          <button type="submit">Run Review</button>
+          <button class="secondary-button" formaction="{{ url_for('archive_save_report') }}" type="submit">Run + Save Report</button>
+        </div>
+      </form>
+    </div>
+
+    {% if archive_row_count == 0 %}
+    <div class="panel-block">
+      <section class="message warning compact-message">
+        <strong>Archive empty</strong>
+        <p>Run a single-matchup or slate prediction first. New prediction rows are now archived automatically.</p>
+      </section>
+    </div>
+    {% elif archive_result and archive_result.row_count == 0 %}
+    <div class="panel-block">
+      <section class="message warning compact-message">
+        <strong>No matching rows</strong>
+        <p>The archive has data, but nothing matched the current filter set.</p>
+      </section>
+    </div>
+    {% elif archive_result %}
+    {% set overall = archive_result.summary.overall %}
+    <div class="panel-block">
+      <section class="result-card">
+        <div class="result-header">
+          <div>
+            <p class="result-label">Settled MAE</p>
+            <h2>{{ "%.3f"|format(overall.mae) if overall.mae is not none else "N/A" }}</h2>
+          </div>
+          <div class="result-meta">
+            <p><span>Rows</span>{{ archive_result.row_count }}</p>
+            <p><span>Settled</span>{{ overall.settled_rows }}</p>
+            <p><span>Pending</span>{{ overall.pending_rows }}</p>
+            <p><span>Filters</span>{{ archive_result.filters.pitcher or "All pitchers" }} / {{ archive_result.filters.opponent_team or "All teams" }}</p>
+            <p><span>Spec</span>{{ archive_result.filters.spec_name or "All specs" }}</p>
+            <p><span>Generated</span>{{ archive_result.generated_at }}</p>
+          </div>
+        </div>
+
+        <div class="summary-grid backtest-overview-grid">
+          <article>
+            <p class="summary-label">RMSE</p>
+            <strong class="summary-number">{{ "%.3f"|format(overall.rmse) if overall.rmse is not none else "N/A" }}</strong>
+            <p>Completed predictions: {{ overall.completed_predictions }}.</p>
+          </article>
+          <article>
+            <p class="summary-label">R²</p>
+            <strong class="summary-number">{{ "%.3f"|format(overall.r2) if overall.r2 is not none else "N/A" }}</strong>
+            <p>Mean signed error: {{ "%+.3f"|format(overall.mean_signed_error) if overall.mean_signed_error is not none else "N/A" }}</p>
+          </article>
+          <article>
+            <p class="summary-label">Bucket Accuracy</p>
+            <strong class="summary-number">{{ "%.1f%%"|format(overall.bucket_accuracy * 100) if overall.bucket_accuracy is not none else "N/A" }}</strong>
+            <p>Prediction failures: {{ overall.prediction_failures }}.</p>
+          </article>
+          <article>
+            <p class="summary-label">Line Coverage</p>
+            <strong class="summary-number">{{ "%.1f%%"|format(overall.line_coverage * 100) }}</strong>
+            <p>{{ overall.line_available_rows }} settled rows had saved line context.</p>
+          </article>
+          <article>
+            <p class="summary-label">ATS Record</p>
+            <strong class="summary-number">{{ overall.wins }}-{{ overall.losses }}-{{ overall.pushes }}</strong>
+            <p>{{ "%.1f%%"|format(overall.win_rate * 100) if overall.win_rate is not none else "N/A" }} win rate across {{ overall.graded_bets }} graded rows.</p>
+          </article>
+          <article>
+            <p class="summary-label">Avg Edge</p>
+            <strong class="summary-number">{{ "%+.2f"|format(overall.avg_predicted_edge) if overall.avg_predicted_edge is not none else "N/A" }}</strong>
+            <p>Saved selected-line context only.</p>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Recent Windows</p>
+          <h2>Recent reads.</h2>
+        </div>
+        <p class="block-copy">
+          Quick answers for the last 7 days, 30 days, and 100 predictions inside the current filter set.
+        </p>
+      </div>
+
+      <div class="leaderboard-card-grid backtest-spec-grid">
+        {% for window in archive_result.summary.recent_windows %}
+        {% set summary = window.summary %}
+        <article class="leaderboard-card backtest-spec-card">
+          <div class="leaderboard-card-header">
+            <div>
+              <p class="summary-label">{{ window.label }}</p>
+              <h3>{{ summary.completed_predictions }}</h3>
+              <p class="table-subtext">completed rows · {{ summary.pending_rows }} pending</p>
+            </div>
+            <div class="leaderboard-card-badge">
+              {{ "%.3f"|format(summary.mae) if summary.mae is not none else "n/a" }}
+            </div>
+          </div>
+          <div class="leaderboard-card-stats">
+            <div>
+              <span class="summary-label">RMSE</span>
+              <strong>{{ "%.3f"|format(summary.rmse) if summary.rmse is not none else "n/a" }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">Bucket</span>
+              <strong>{{ "%.1f%%"|format(summary.bucket_accuracy * 100) if summary.bucket_accuracy is not none else "n/a" }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">ATS</span>
+              <strong>{{ summary.wins }}-{{ summary.losses }}-{{ summary.pushes }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">Line Cov</span>
+              <strong>{{ "%.1f%%"|format(summary.line_coverage * 100) }}</strong>
+            </div>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% if archive_result.summary.by_spec %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">By Spec</p>
+          <h2>Spec review.</h2>
+        </div>
+        <p class="block-copy">
+          Archived prediction quality by saved spec.
+        </p>
+      </div>
+
+      <div class="leaderboard-card-grid backtest-spec-grid">
+        {% for row in archive_result.summary.by_spec %}
+        <article class="leaderboard-card backtest-spec-card">
+          <div class="leaderboard-card-header">
+            <div>
+              <p class="summary-label">Saved spec</p>
+              <h3>{{ row.spec_name }}</h3>
+              <p class="table-subtext">{{ row.completed_predictions }} completed rows · {{ row.pending_rows }} pending</p>
+            </div>
+            <div class="leaderboard-card-badge">
+              {{ "%.3f"|format(row.mae) if row.mae is not none else "n/a" }}
+            </div>
+          </div>
+          <div class="leaderboard-card-stats">
+            <div>
+              <span class="summary-label">RMSE</span>
+              <strong>{{ "%.3f"|format(row.rmse) if row.rmse is not none else "n/a" }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">Bucket</span>
+              <strong>{{ "%.1f%%"|format(row.bucket_accuracy * 100) if row.bucket_accuracy is not none else "n/a" }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">ATS</span>
+              <strong>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">Line Cov</span>
+              <strong>{{ "%.1f%%"|format(row.line_coverage * 100) }}</strong>
+            </div>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if archive_result.summary.by_market_context %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Market Context</p>
+          <h2>Edge buckets.</h2>
+        </div>
+        <p class="block-copy">
+          Betting-line performance grouped by spec, side, and exact edge band.
+        </p>
+      </div>
+
+      <div class="table-shell">
+        <table class="slate-table backtest-table">
+          <thead>
+            <tr>
+              <th>Spec</th>
+              <th>Bucket</th>
+              <th>Side</th>
+              <th>Rows</th>
+              <th>ATS</th>
+              <th>Win Rate</th>
+              <th>MAE</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in archive_result.summary.by_market_context[:20] %}
+            <tr>
+              <td>{{ row.spec_name }}</td>
+              <td>{{ row.edge_bucket or "n/a" }}</td>
+              <td>{{ row.predicted_side or "n/a" }}</td>
+              <td>{{ row.completed_predictions }}</td>
+              <td>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</td>
+              <td>{{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }}</td>
+              <td>{{ "%.3f"|format(row.mae) if row.mae is not none else "n/a" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if archive_result.summary.by_slate_date %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">By Slate</p>
+          <h2>Slate dates.</h2>
+        </div>
+        <p class="block-copy">
+          Daily grouped review for slate-generated prediction rows.
+        </p>
+      </div>
+
+      <div class="table-shell">
+        <table class="slate-table backtest-table">
+          <thead>
+            <tr>
+              <th>Slate Date</th>
+              <th>Rows</th>
+              <th>MAE</th>
+              <th>RMSE</th>
+              <th>Bucket</th>
+              <th>ATS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in archive_result.summary.by_slate_date[:20] %}
+            <tr>
+              <td>{{ row.game_date|human_date }}</td>
+              <td>{{ row.completed_predictions }}</td>
+              <td>{{ "%.3f"|format(row.mae) if row.mae is not none else "n/a" }}</td>
+              <td>{{ "%.3f"|format(row.rmse) if row.rmse is not none else "n/a" }}</td>
+              <td>{{ "%.1f%%"|format(row.bucket_accuracy * 100) if row.bucket_accuracy is not none else "n/a" }}</td>
+              <td>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Archived Rows</p>
+          <h2>Rows.</h2>
+        </div>
+        <p class="block-copy">
+          Showing the newest {{ 100 if archive_result.row_count > 100 else archive_result.row_count }} rows in the current filter set.
+        </p>
+      </div>
+
+      <div class="table-shell">
+        <table class="slate-table backtest-table">
+          <thead>
+            <tr>
+              <th>Requested</th>
+              <th>Game</th>
+              <th>Kind</th>
+              <th>Pitcher</th>
+              <th>Spec</th>
+              <th>Pred</th>
+              <th>Actual</th>
+              <th>|Err|</th>
+              <th>Line</th>
+              <th>ATS</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in archive_result.rows[:100] %}
+            <tr>
+              <td>{{ row.requested_at }}</td>
+              <td>{{ row.game_date|human_date }}</td>
+              <td>{{ row.prediction_kind }}</td>
+              <td>
+                <strong>{{ row.pitcher }}</strong>
+                <div class="table-subtext">{{ row.pitcher_team or "n/a" }} vs {{ row.opponent_team }}</div>
+              </td>
+              <td>{{ row.spec_name }}</td>
+              <td>{{ "%.2f"|format(row.predicted_strikeouts) if row.predicted_strikeouts is not none else "n/a" }}</td>
+              <td>{{ "%.0f"|format(row.actual_strikeouts) if row.actual_strikeouts is not none else "n/a" }}</td>
+              <td>{{ "%.2f"|format(row.prediction_abs_error) if row.prediction_abs_error is not none else "n/a" }}</td>
+              <td>
+                {% if row.line_available %}
+                {{ "%.1f"|format(row.line) }}
+                <div class="table-subtext">{{ row.predicted_side|upper if row.predicted_side else "n/a" }} · {{ "%+.2f"|format(row.predicted_edge) if row.predicted_edge is not none else "n/a" }}</div>
+                {% else %}
+                n/a
+                {% endif %}
+              </td>
+              <td>{{ row.ats_outcome|upper if row.ats_outcome else "n/a" }}</td>
+              <td>{{ row.settlement_status }}{% if row.prediction_error %} · error{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

@@ -5,11 +5,10 @@
 {% block body %}
 <main class="page-shell single-column">
   <section class="hero-panel compact-hero">
-    <p class="eyebrow">Model Tuner</p>
-    <h1>Train and version custom model sets.</h1>
+    <p class="eyebrow">Specs</p>
+    <h1>Model Tuner</h1>
     <p class="hero-copy">
-      Choose grouped features, tune the model hyperparameters, train with an automatic 80/20 split,
-      review the metrics, and save the configuration as its own spec file.
+      Configure a spec, train it, and keep saved versions ready for the workbench and slate pages.
     </p>
     <div class="meta-strip">
       <div>
@@ -47,11 +46,10 @@
       <div class="block-header">
         <div>
           <p class="eyebrow">Configuration</p>
-          <h2>Select features, tune the model, and train a version.</h2>
+          <h2>Configure spec.</h2>
         </div>
         <p class="block-copy">
-          The active model spec is auto-saved whenever you train it. Named versions are stored as
-          standalone files in the project with both the feature set and the selected hyperparameters.
+          Active and named specs keep the full feature set and parameter block together.
         </p>
       </div>
 
@@ -233,11 +231,10 @@
         <div class="block-header spec-library-header">
           <div>
             <p class="eyebrow">Saved Specs</p>
-            <h2>Manage saved model specs.</h2>
+            <h2>Saved specs.</h2>
           </div>
           <p class="block-copy">
-            Every saved spec stores its model type, selected features, and hyperparameters together,
-            and any trained artifact linked to that spec is used directly in prediction flows.
+            Saved specs keep features, model type, and hyperparameters together.
           </p>
         </div>
 
@@ -270,7 +267,9 @@
                 <td>{{ training_windows[spec.training_window].label if spec.training_window in training_windows else spec.training_window }}</td>
                 <td>
                   {% if spec.is_active %}<div>Active spec</div>{% endif %}
-                  <div class="table-subtext">{{ "Trained artifact ready" if spec.has_trained_model else "Will train on first use" }}</div>
+                  <div class="table-subtext">
+                    {{ "Trained artifact ready" if spec.has_trained_model else "Will train on first use" }}
+                  </div>
                 </td>
                 <td class="spec-actions-cell">
                   <form method="post" action="{{ url_for('model_tuner_load') }}" class="spec-action-form">

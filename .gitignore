@@ -19,22 +19,27 @@ __pycache__/
 # Local tool caches
 .pybaseball/
 .mplconfig/
+.playwright-cli/
 
 # Secrets / local env
 .env
 .env.*
 !.env.example
 
-# Generated data caches
-data/raw/
-data/odds/
+# Local runtime data
+data/
 
 # Generated model artifacts
 models/*.joblib
 models/*.metadata.json
+models/specs/*.joblib
+models/specs/*.metadata.json
+!models/specs/opening-day-hgb-tuned.joblib
+!models/specs/opening-day-hgb-tuned.metadata.json
 
 # Generated outputs and reports
 outputs/
+artifacts/
 
 # Local feature tuner state / experiment specs
 feature_specs/*.json

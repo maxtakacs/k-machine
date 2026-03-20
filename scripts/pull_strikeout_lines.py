@@ -14,6 +14,7 @@ if str(SRC) not in sys.path:
 
 from k_machine.data.io import load_starter_table
 from k_machine.features.baseline import resolve_pitcher_name
+from k_machine.odds.cache import load_line_history, load_selected_lines
 from k_machine.odds.service import (
     MatchupRequest,
     OddsFetchSummary,
@@ -25,7 +26,7 @@ from k_machine.slate.service import fetch_daily_slate
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Pull MLB pitcher strikeout lines into the local cache."
+        description="Pull MLB pitcher strikeout lines into the permanent local line database."
     )
     parser.add_argument(
         "--date",
@@ -48,7 +49,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--force-refresh",
         action="store_true",
-        help="Ignore cached lines and re-request from the provider.",
+        help=(
+            "Ignore raw quote cache checks for unsaved matchups only. Saved selected lines are never "
+            "re-requested from the provider."
+        ),
     )
     parser.add_argument(
         "--historical-snapshot-time-utc",
@@ -182,7 +186,19 @@ def main() -> None:
         "total_api_requests_made": sum(item["summary"]["api_requests_made"] for item in results),
         "total_quotes_saved": sum(item["summary"]["quotes_saved"] for item in results),
     }
-    print(json.dumps({"aggregate": aggregate, "results": results}, indent=2))
+    print(
+        json.dumps(
+            {
+                "aggregate": aggregate,
+                "line_database": {
+                    "history_quotes": len(load_line_history()),
+                    "selected_lines": len(load_selected_lines()),
+                },
+                "results": results,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -6,8 +6,14 @@ from pathlib import Path
 import joblib
 import pandas as pd
 
-from k_machine.config import BASELINE_FEATURES
+from k_machine.config import BASELINE_FEATURES, LINEUP_MATCHUP_FEATURES
 from k_machine.features.baseline import build_prediction_feature_row, resolve_pitcher_name
+from k_machine.lineups.service import (
+    LineupContext,
+    build_fallback_lineup_context,
+    build_matchup_lineup_context,
+    lineup_feature_values,
+)
 
 
 def load_model_bundle(model_path: Path, metadata_path: Path) -> tuple[object, dict]:
@@ -30,23 +36,42 @@ def predict_matchup(
     opponent_team: str,
     cutoff_date: pd.Timestamp,
     home_start: int,
+    lineup_context: LineupContext | None = None,
 ) -> dict:
     resolved_pitcher = resolve_pitcher_name(starts, pitcher)
+    expected_features = metadata.get("features", BASELINE_FEATURES)
+    lineup_features_selected = any(feature in LINEUP_MATCHUP_FEATURES for feature in expected_features)
+    history = starts[
+        (starts["player_name"] == resolved_pitcher)
+        & (pd.to_datetime(starts["game_date"]) < pd.to_datetime(cutoff_date))
+    ].sort_values("game_date")
+    pitcher_team = str(history.iloc[-1]["pitcher_team"]).upper() if not history.empty else None
+
+    resolved_lineup_context = lineup_context
+    if lineup_features_selected and resolved_lineup_context is None and pitcher_team is not None:
+        resolved_lineup_context = build_matchup_lineup_context(
+            starts=starts,
+            pitcher=resolved_pitcher,
+            pitcher_team=pitcher_team,
+            opponent_team=opponent_team,
+            game_date=cutoff_date,
+            home_start=bool(home_start),
+        )
+    if resolved_lineup_context is None:
+        resolved_lineup_context = build_fallback_lineup_context("Lineup context was not requested for this spec.")
+
+    lineup_overrides = resolved_lineup_context.overrides if resolved_lineup_context.available else None
     feature_row = build_prediction_feature_row(
         starts=starts,
         pitcher=resolved_pitcher,
         opponent_team=opponent_team,
         cutoff_date=cutoff_date,
         home_start=home_start,
+        lineup_matchup_overrides=lineup_overrides,
     )
-    expected_features = metadata.get("features", BASELINE_FEATURES)
     feature_row = feature_row.loc[:, expected_features]
     prediction = float(model.predict(feature_row)[0])
-    history = starts[
-        (starts["player_name"] == resolved_pitcher)
-        & (pd.to_datetime(starts["game_date"]) < pd.to_datetime(cutoff_date))
-    ].sort_values("game_date")
-    pitcher_team = str(history.iloc[-1]["pitcher_team"]).upper() if not history.empty else None
+    lineup_values = lineup_feature_values(feature_row.to_dict(orient="records")[0])
     return {
         "pitcher": resolved_pitcher,
         "pitcher_team": pitcher_team,
@@ -55,5 +80,15 @@ def predict_matchup(
         "home_start": bool(home_start),
         "predicted_strikeouts": prediction,
         "feature_row": feature_row.to_dict(orient="records")[0],
+        "lineup": {
+            "available": bool(resolved_lineup_context.available),
+            "status": resolved_lineup_context.status,
+            "source": resolved_lineup_context.source,
+            "message": resolved_lineup_context.message,
+            "hitters": resolved_lineup_context.hitters,
+            "used_lineup_features": bool(lineup_values),
+            "lineup_feature_count": len(lineup_values),
+            "lineup_feature_values": lineup_values,
+        },
         "model_metrics": metadata.get("metrics", {}),
     }

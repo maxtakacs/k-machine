@@ -7,22 +7,22 @@
   <section class="hero-panel workbench-hero">
     <div class="hero-grid">
       <div class="hero-copy-block">
-        <p class="eyebrow">MLB Strikeout Workbench</p>
-        <h1>Predict Starting Pitcher K's.</h1>
+        <p class="eyebrow">Single Matchup</p>
+        <h1>Workbench</h1>
         <p class="hero-copy">
-          Pick one matchup here, or open the dedicated slate page to auto-load the next eligible
-          MLB board before running projections. Predictions run against the saved model specs you
-          select here and default to the latest local dataset available in the workspace.
+          Run one matchup from the local corpus and compare the saved specs you care about.
         </p>
       </div>
-      <div class="meta-strip hero-meta">
-        <div>
-          <span class="meta-label">Default cutoff</span>
-          <strong>{{ today|human_date }}</strong>
-        </div>
-        <div>
-          <span class="meta-label">Latest local data</span>
-          <strong>{{ source_max_date|human_date }}</strong>
+      <div class="hero-sidecar">
+        <div class="meta-strip hero-meta">
+          <div>
+            <span class="meta-label">Default cutoff</span>
+            <strong>{{ today|human_date }}</strong>
+          </div>
+          <div>
+            <span class="meta-label">Latest local data</span>
+            <strong>{{ source_max_date|human_date }}</strong>
+          </div>
         </div>
       </div>
     </div>
@@ -41,12 +41,35 @@
     </section>
     {% endif %}
 
+    <div class="panel-block no-divider">
+      <div class="summary-grid dashboard-intro-grid">
+        <article>
+          <p class="summary-label">Saved specs</p>
+          <strong class="summary-number">{{ saved_specs|length }}</strong>
+          <p>Switch between trained artifacts from the same prediction surface.</p>
+        </article>
+        <article>
+          <p class="summary-label">Pitcher pool</p>
+          <strong class="summary-number">{{ pitchers|length }}</strong>
+          <p>All locally available starter rows ready for one-off matchup reads.</p>
+        </article>
+        <article>
+          <p class="summary-label">Team targets</p>
+          <strong class="summary-number">{{ teams|length }}</strong>
+          <p>Opponent selectors stay in sync with the cached starter table.</p>
+        </article>
+      </div>
+    </div>
+
     <div class="panel-block">
       <div class="block-header">
         <div>
           <p class="eyebrow">Single Matchup</p>
-          <h2>Predict one starter.</h2>
+          <h2>Run matchup.</h2>
         </div>
+        <p class="block-copy">
+          Select a pitcher, opponent, date, and spec mix.
+        </p>
       </div>
       <form class="predict-form" method="post" action="{{ url_for('predict') }}">
         <label>
@@ -123,14 +146,14 @@
       {% endif %}
 
       {% if results %}
-      {% for item in results %}
-      <section class="result-card">
-        <div class="result-header">
-          <div>
-            <p class="result-label">Predicted strikeouts</p>
-            <h2>{{ "%.2f"|format(item.predicted_strikeouts) }}</h2>
-          </div>
-          <div class="result-meta">
+        {% for item in results %}
+        <section class="result-card">
+          <div class="result-header">
+            <div>
+              <p class="result-label">{{ "Prediction unavailable" if item.error else "Projected strikeouts" }}</p>
+              <h2>{{ "N/A" if item.error else "%.2f"|format(item.predicted_strikeouts) }}</h2>
+            </div>
+            <div class="result-meta">
             <p><span>Spec</span>{{ item.spec_name }}</p>
             <p><span>Model</span>{{ item.model_label }}</p>
             <p><span>Pitcher</span>{{ item.pitcher }}</p>
@@ -143,18 +166,18 @@
           <article>
             <p class="summary-label">Recent pitcher form</p>
             <ul>
-              <li>Last 3 starts Ks: {{ "%.2f"|format(item.feature_row.pitcher_strikeouts_last_3 or 0) }}</li>
-              <li>Last 5 starts Ks: {{ "%.2f"|format(item.feature_row.pitcher_strikeouts_last_5 or 0) }}</li>
-              <li>Last 5 whiff rate: {{ "%.3f"|format(item.feature_row.pitcher_whiff_rate_last_5 or 0) }}</li>
+              <li>Last 3 starts Ks: {{ "%.2f"|format(item.feature_row.pitcher_strikeouts_last_3 or 0) if item.feature_row else "N/A" }}</li>
+              <li>Last 5 starts Ks: {{ "%.2f"|format(item.feature_row.pitcher_strikeouts_last_5 or 0) if item.feature_row else "N/A" }}</li>
+              <li>Last 5 whiff rate: {{ "%.3f"|format(item.feature_row.pitcher_whiff_rate_last_5 or 0) if item.feature_row else "N/A" }}</li>
             </ul>
           </article>
 
           <article>
             <p class="summary-label">Opponent tendency</p>
             <ul>
-              <li>Last 5 team K rate: {{ "%.3f"|format(item.feature_row.opp_k_rate_last_5 or 0) }}</li>
-              <li>Vs hand last 5 K rate: {{ "%.3f"|format(item.feature_row.opp_k_rate_vs_hand_last_5 or 0) }}</li>
-              <li>Vs hand last 5 strikeouts: {{ "%.2f"|format(item.feature_row.opp_strikeouts_vs_hand_last_5 or 0) }}</li>
+              <li>Last 5 team K rate: {{ "%.3f"|format(item.feature_row.opp_k_rate_last_5 or 0) if item.feature_row else "N/A" }}</li>
+              <li>Vs hand last 5 K rate: {{ "%.3f"|format(item.feature_row.opp_k_rate_vs_hand_last_5 or 0) if item.feature_row else "N/A" }}</li>
+              <li>Vs hand last 5 strikeouts: {{ "%.2f"|format(item.feature_row.opp_strikeouts_vs_hand_last_5 or 0) if item.feature_row else "N/A" }}</li>
             </ul>
           </article>
 
@@ -162,11 +185,32 @@
             <p class="summary-label">Context</p>
             <ul>
               <li>Home start: {{ "Yes" if item.home_start else "No" }}</li>
-              <li>Days rest: {{ "%.1f"|format(item.feature_row.days_rest or 0) }}</li>
-              <li>Pitcher start number: {{ "%.0f"|format(item.feature_row.pitcher_start_number or 0) }}</li>
+              <li>Days rest: {{ "%.1f"|format(item.feature_row.days_rest or 0) if item.feature_row else "N/A" }}</li>
+              <li>Pitcher start number: {{ "%.0f"|format(item.feature_row.pitcher_start_number or 0) if item.feature_row else "N/A" }}</li>
+            </ul>
+          </article>
+
+          <article>
+            <p class="summary-label">Lineup Context</p>
+            <ul>
+              <li>Status: {{ item.lineup.status }}</li>
+              <li>Source: {{ item.lineup.source }}</li>
+              <li>Features used: {{ item.lineup.lineup_feature_count }}</li>
             </ul>
           </article>
         </div>
+
+        <section class="message compact-message">
+          <strong>Lineup status</strong>
+          <p>{{ item.lineup.message }}</p>
+        </section>
+
+        {% if item.error %}
+        <section class="message error compact-message">
+          <strong>Prediction unavailable</strong>
+          <p>{{ item.error }}</p>
+        </section>
+        {% endif %}
 
         {% if item.line_comparison %}
         <section class="line-panel">
