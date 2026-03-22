@@ -465,6 +465,8 @@ Additional runtime behavior:
 python scripts/pull_strikeout_lines.py
 ```
 
+Live mode no longer depends on `outputs/starter_game_table.parquet`; that file is only required for historical pulls.
+
 Or for a specific date:
 
 ```bash
@@ -489,10 +491,12 @@ Current local setup:
 If you are using the venv activation script approach, activate first:
 
 ```bash
-source .venv/bin/activate
+if [ -f .venv/bin/activate ]; then source .venv/bin/activate; else source /Users/maxxe/VSCode/Projects/k-machine/.venv/bin/activate; fi
 ```
 
 Then the UI and line-pull scripts will read `ODDS_API_KEY` automatically from that shell session.
+
+The line-pull workflow now handles transient Odds API failures (including HTTP 429 rate limits) by logging the failed request and continuing, so the command still returns a JSON summary.
 
 ## Daily Line Pull Automation
 
@@ -508,7 +512,7 @@ That means:
 Run this command once per day:
 
 ```bash
-source .venv/bin/activate
+if [ -f .venv/bin/activate ]; then source .venv/bin/activate; else source /Users/maxxe/VSCode/Projects/k-machine/.venv/bin/activate; fi
 python scripts/pull_strikeout_lines.py
 ```
 
@@ -540,7 +544,7 @@ Suggested schedule:
 If you later want the automation to backfill paid historical lines, you can switch the command to something like:
 
 ```bash
-source .venv/bin/activate
+if [ -f .venv/bin/activate ]; then source .venv/bin/activate; else source /Users/maxxe/VSCode/Projects/k-machine/.venv/bin/activate; fi
 python scripts/pull_strikeout_lines.py --start-date 2024-03-30 --end-date 2025-09-28 --mode historical
 ```
 

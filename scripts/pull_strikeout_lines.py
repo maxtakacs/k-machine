@@ -151,7 +151,7 @@ def _summary_to_dict(summary: OddsFetchSummary) -> dict[str, int]:
 def main() -> None:
     args = parse_args()
     dates = _resolve_dates(args)
-    starts = load_starter_table()
+    starts: pd.DataFrame | None = None
     results: list[dict] = []
 
     for game_date in dates:
@@ -163,6 +163,8 @@ def main() -> None:
                 force_refresh=args.force_refresh,
             )
         else:
+            if starts is None:
+                starts = load_starter_table()
             matchups = _historical_matchups_for_date(starts, game_date)
             summary = backfill_historical_lines_for_matchups(
                 matchups,

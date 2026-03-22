@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import os
 import statistics
+import sys
 from dataclasses import dataclass
 from typing import Iterable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
 import requests
@@ -330,6 +332,25 @@ def _odds_api_key() -> str | None:
     return value or None
 
 
+def _log_odds_request_error(*, context: str, error: requests.RequestException) -> None:
+    message = f"[odds] request failed ({context}): {error}"
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        request_url = "unknown-url"
+        if error.response.request is not None and error.response.request.url:
+            split = urlsplit(error.response.request.url)
+            query = parse_qsl(split.query, keep_blank_values=True)
+            redacted_query = [
+                (key, "***" if key.casefold() == "apikey" else value)
+                for key, value in query
+            ]
+            request_url = urlunsplit((split.scheme, split.netloc, split.path, urlencode(redacted_query), split.fragment))
+        message = (
+            f"[odds] request failed ({context}): HTTP {error.response.status_code} for "
+            f"{request_url}"
+        )
+    print(message, file=sys.stderr)
+
+
 def _fetch_events_for_date(game_date: pd.Timestamp, api_key: str) -> list[dict]:
     response = requests.get(
         f"{ODDS_API_BASE_URL}/sports/{ODDS_API_SPORT}/events",
@@ -486,8 +507,12 @@ def refresh_live_lines_for_matchups(
     api_requests_made = 0
     for day_key, day_matchups in grouped_matchups.items():
         game_date = pd.to_datetime(day_key)
-        events = _fetch_events_for_date(game_date, api_key)
         api_requests_made += 1
+        try:
+            events = _fetch_events_for_date(game_date, api_key)
+        except requests.RequestException as error:
+            _log_odds_request_error(context=f"live events for {day_key}", error=error)
+            continue
         event_lookup = {
             (
                 _resolve_event_team_code(str(event.get("home_team", ""))),
@@ -496,6 +521,7 @@ def refresh_live_lines_for_matchups(
             for event in events
         }
         fetched_event_props: dict[str, dict] = {}
+        failed_event_props: set[str] = set()
         for matchup in day_matchups:
             event_key = (
                 normalize_team_code(matchup.pitcher_team) if matchup.home_start else normalize_team_code(matchup.opponent_team),
@@ -505,9 +531,19 @@ def refresh_live_lines_for_matchups(
             if event is None:
                 continue
             event_id = str(event.get("id", ""))
+            if event_id in failed_event_props:
+                continue
             if event_id not in fetched_event_props:
-                fetched_event_props[event_id] = _fetch_event_props(event_id, api_key)
                 api_requests_made += 1
+                try:
+                    fetched_event_props[event_id] = _fetch_event_props(event_id, api_key)
+                except requests.RequestException as error:
+                    _log_odds_request_error(
+                        context=f"live props for {day_key} event {event_id}",
+                        error=error,
+                    )
+                    failed_event_props.add(event_id)
+                    continue
             all_quotes.extend(_extract_contextualized_quotes(matchup, event, fetched_event_props[event_id]))
 
     if all_quotes:
@@ -561,12 +597,16 @@ def backfill_historical_lines_for_matchups(
     api_requests_made = 0
     for day_key, day_matchups in grouped_matchups.items():
         game_date = pd.to_datetime(day_key)
-        historical_events = _fetch_historical_events_for_date(
-            game_date=game_date,
-            snapshot_time_utc=snapshot_time_utc,
-            api_key=api_key,
-        )
         api_requests_made += 1
+        try:
+            historical_events = _fetch_historical_events_for_date(
+                game_date=game_date,
+                snapshot_time_utc=snapshot_time_utc,
+                api_key=api_key,
+            )
+        except requests.RequestException as error:
+            _log_odds_request_error(context=f"historical events for {day_key}", error=error)
+            continue
         events = historical_events.get("data", [])
         event_lookup = {
             (
@@ -576,6 +616,7 @@ def backfill_historical_lines_for_matchups(
             for event in events
         }
         fetched_event_props: dict[str, dict] = {}
+        failed_event_props: set[str] = set()
         for matchup in day_matchups:
             event_key = (
                 normalize_team_code(matchup.pitcher_team) if matchup.home_start else normalize_team_code(matchup.opponent_team),
@@ -585,16 +626,26 @@ def backfill_historical_lines_for_matchups(
             if event is None:
                 continue
             event_id = str(event.get("id", ""))
+            if event_id in failed_event_props:
+                continue
             snapshot_date = (
                 pd.to_datetime(event["commence_time"]) - pd.Timedelta(minutes=pregame_offset_minutes)
             ).strftime("%Y-%m-%dT%H:%M:%SZ")
             if event_id not in fetched_event_props:
-                fetched_event_props[event_id] = _fetch_historical_event_props(
-                    event_id=event_id,
-                    snapshot_date=snapshot_date,
-                    api_key=api_key,
-                )
                 api_requests_made += 1
+                try:
+                    fetched_event_props[event_id] = _fetch_historical_event_props(
+                        event_id=event_id,
+                        snapshot_date=snapshot_date,
+                        api_key=api_key,
+                    )
+                except requests.RequestException as error:
+                    _log_odds_request_error(
+                        context=f"historical props for {day_key} event {event_id}",
+                        error=error,
+                    )
+                    failed_event_props.add(event_id)
+                    continue
             all_quotes.extend(
                 _extract_contextualized_quotes(matchup, event, fetched_event_props[event_id].get("data", {}))
             )
