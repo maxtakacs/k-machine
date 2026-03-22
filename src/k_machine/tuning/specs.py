@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,12 +16,18 @@ from k_machine.config import (
     MODEL_CATALOG,
     MODEL_HYPERPARAMETER_CATALOG,
     TRAINING_WINDOW_PRESETS,
+    model_artifact_extension,
     model_artifact_paths,
+    model_artifact_strategy,
+    model_runtime_backend,
 )
 
 
 ACTIVE_SPEC_NAME = "active"
 SPEC_MODEL_DIR = MODEL_DIR / "specs"
+DEFAULT_DECAY_CONSTANT_DAYS = 90.0
+DEFAULT_RUNTIME_BACKEND = "sklearn"
+DEFAULT_ARTIFACT_STRATEGY = "joblib"
 
 
 def _spec_path(name: str) -> Path:
@@ -33,9 +40,10 @@ def spec_model_artifact_paths(name: str, model_type: str) -> tuple[Path, Path]:
     normalized_model_type = normalize_model_type(model_type)
     if cleaned_name == ACTIVE_SPEC_NAME:
         return model_artifact_paths(normalized_model_type)
+    artifact_extension = model_artifact_extension(normalized_model_type)
     SPEC_MODEL_DIR.mkdir(parents=True, exist_ok=True)
     return (
-        SPEC_MODEL_DIR / f"{cleaned_name}.joblib",
+        SPEC_MODEL_DIR / f"{cleaned_name}{artifact_extension}",
         SPEC_MODEL_DIR / f"{cleaned_name}.metadata.json",
     )
 
@@ -62,6 +70,14 @@ def normalize_feature_selection(features: list[str]) -> list[str]:
     if not deduped:
         raise ValueError("At least one valid feature must be selected.")
     return deduped
+
+
+def normalize_tags(tags: list[str] | str | None) -> list[str]:
+    if tags is None:
+        return []
+    raw_values = tags if isinstance(tags, list) else str(tags).split(",")
+    cleaned = [str(value).strip() for value in raw_values if str(value).strip()]
+    return list(dict.fromkeys(cleaned))
 
 
 def normalize_training_window(training_window: str | None) -> str:
@@ -165,6 +181,18 @@ def load_spec(name: str = ACTIVE_SPEC_NAME) -> dict:
         payload.get("model_type", DEFAULT_MODEL_TYPE),
         payload.get("model_params", {}),
     )
+    payload["decay_constant_days"] = float(
+        payload.get(
+            "decay_constant_days",
+            payload.get("metrics", {}).get("decay_constant_days", DEFAULT_DECAY_CONSTANT_DAYS),
+        )
+    )
+    payload["tags"] = normalize_tags(payload.get("tags"))
+    payload.setdefault("rationale", None)
+    payload.setdefault("runtime_backend", model_runtime_backend(payload["model_type"]))
+    payload.setdefault("artifact_strategy", model_artifact_strategy(payload["model_type"]))
+    payload.setdefault("promoted_from", None)
+    payload.setdefault("promoted_at", None)
     payload.pop("lineup_mode", None)
     return payload
 
@@ -180,9 +208,16 @@ def save_spec(
     training_window: str = DEFAULT_TRAINING_WINDOW,
     model_type: str = DEFAULT_MODEL_TYPE,
     model_params: dict[str, object] | None = None,
+    decay_constant_days: float = DEFAULT_DECAY_CONSTANT_DAYS,
     overwrite: bool = False,
     metrics: dict | None = None,
     notes: str | None = None,
+    rationale: str | None = None,
+    tags: list[str] | str | None = None,
+    runtime_backend: str | None = None,
+    artifact_strategy: str | None = None,
+    promoted_from: str | None = None,
+    promoted_at: str | None = None,
 ) -> Path:
     ensure_default_specs()
     cleaned_name = _sanitize_spec_name(name)
@@ -198,9 +233,16 @@ def save_spec(
         "training_window": normalize_training_window(training_window),
         "model_type": normalize_model_type(model_type),
         "model_params": normalize_model_params(model_type, model_params),
+        "decay_constant_days": float(decay_constant_days),
         "saved_at": datetime.now(timezone.utc).isoformat(),
         "metrics": metrics,
         "notes": notes,
+        "rationale": rationale,
+        "tags": normalize_tags(tags),
+        "runtime_backend": runtime_backend or model_runtime_backend(model_type),
+        "artifact_strategy": artifact_strategy or model_artifact_strategy(model_type),
+        "promoted_from": promoted_from,
+        "promoted_at": promoted_at,
     }
     path.write_text(json.dumps(payload, indent=2), encoding="ascii")
     return path
@@ -212,7 +254,15 @@ def save_active_spec(
     training_window: str = DEFAULT_TRAINING_WINDOW,
     model_type: str = DEFAULT_MODEL_TYPE,
     model_params: dict[str, object] | None = None,
+    decay_constant_days: float = DEFAULT_DECAY_CONSTANT_DAYS,
     metrics: dict | None = None,
+    notes: str | None = None,
+    rationale: str | None = None,
+    tags: list[str] | str | None = None,
+    runtime_backend: str | None = None,
+    artifact_strategy: str | None = None,
+    promoted_from: str | None = None,
+    promoted_at: str | None = None,
 ) -> Path:
     return save_spec(
         name=ACTIVE_SPEC_NAME,
@@ -220,9 +270,16 @@ def save_active_spec(
         training_window=training_window,
         model_type=model_type,
         model_params=model_params,
+        decay_constant_days=decay_constant_days,
         overwrite=True,
         metrics=metrics,
-        notes="Auto-saved from the model tuner.",
+        notes=notes or "Auto-saved from the model tuner.",
+        rationale=rationale,
+        tags=tags,
+        runtime_backend=runtime_backend or model_runtime_backend(model_type),
+        artifact_strategy=artifact_strategy or model_artifact_strategy(model_type),
+        promoted_from=promoted_from,
+        promoted_at=promoted_at,
     )
 
 
@@ -230,10 +287,13 @@ def list_saved_specs() -> list[dict]:
     ensure_default_specs()
     specs = []
     for path in sorted(FEATURE_SPEC_DIR.glob("*.json")):
-        payload = json.loads(path.read_text(encoding="ascii"))
+        payload = load_spec(path.stem)
         spec_name = payload.get("name", path.stem)
         model_type = payload.get("model_type", DEFAULT_MODEL_TYPE)
         model_path, metadata_path = spec_model_artifact_paths(spec_name, model_type)
+        metrics = payload.get("metrics") or {}
+        walk_forward = metrics.get("walk_forward") or {}
+        has_trained_model = model_path.exists() and metadata_path.exists()
         specs.append(
             {
                 "name": spec_name,
@@ -244,13 +304,157 @@ def list_saved_specs() -> list[dict]:
                     payload.get("model_params", default_model_params(model_type)),
                 ),
                 "training_window": payload.get("training_window", DEFAULT_TRAINING_WINDOW),
+                "decay_constant_days": float(payload.get("decay_constant_days", DEFAULT_DECAY_CONSTANT_DAYS)),
                 "notes": payload.get("notes"),
+                "rationale": payload.get("rationale"),
+                "tags": list(payload.get("tags", [])),
+                "runtime_backend": payload.get("runtime_backend", DEFAULT_RUNTIME_BACKEND),
+                "artifact_strategy": payload.get("artifact_strategy", DEFAULT_ARTIFACT_STRATEGY),
                 "is_active": spec_name == ACTIVE_SPEC_NAME,
-                "has_trained_model": model_path.exists() and metadata_path.exists(),
+                "has_trained_model": has_trained_model,
                 "saved_at": payload.get("saved_at"),
+                "promoted_from": payload.get("promoted_from"),
+                "promoted_at": payload.get("promoted_at"),
+                "promotion_status": (
+                    "active" if spec_name == ACTIVE_SPEC_NAME else ("artifact_ready" if has_trained_model else "untrained")
+                ),
+                "metrics": metrics,
+                "walk_forward_mae": walk_forward.get("mae"),
+                "walk_forward_rmse": walk_forward.get("rmse"),
+                "walk_forward_r2": walk_forward.get("r2"),
+                "holdout_mae": metrics.get("mae"),
+                "holdout_rmse": metrics.get("rmse"),
+                "holdout_r2": metrics.get("r2"),
             }
         )
+    specs.sort(
+        key=lambda spec: (
+            spec["walk_forward_mae"] is None,
+            float(spec["walk_forward_mae"]) if spec["walk_forward_mae"] is not None else float("inf"),
+            float(spec["holdout_mae"]) if spec["holdout_mae"] is not None else float("inf"),
+            str(spec.get("saved_at") or ""),
+        )
+    )
     return specs
+
+
+def _copy_spec_artifacts(source_spec_name: str, target_spec_name: str, model_type: str) -> bool:
+    source_model_path, source_metadata_path = spec_model_artifact_paths(source_spec_name, model_type)
+    if not source_model_path.exists() or not source_metadata_path.exists():
+        return False
+    target_model_path, target_metadata_path = spec_model_artifact_paths(target_spec_name, model_type)
+    target_model_path.parent.mkdir(parents=True, exist_ok=True)
+    target_metadata_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source_model_path, target_model_path)
+    metadata = json.loads(source_metadata_path.read_text(encoding="ascii"))
+    metadata["spec_name"] = target_spec_name
+    metadata["model_name"] = target_model_path.stem
+    target_metadata_path.write_text(json.dumps(metadata, indent=2), encoding="ascii")
+    return True
+
+
+def promote_spec(name: str) -> dict[str, object]:
+    cleaned_name = _sanitize_spec_name(name)
+    if cleaned_name == ACTIVE_SPEC_NAME:
+        raise ValueError("The active spec is already promoted.")
+
+    payload = load_spec(cleaned_name)
+    model_type = payload.get("model_type", DEFAULT_MODEL_TYPE)
+    if not _copy_spec_artifacts(cleaned_name, ACTIVE_SPEC_NAME, model_type):
+        raise FileNotFoundError(
+            f"Saved spec '{cleaned_name}' does not have a trained artifact to promote."
+        )
+
+    promoted_at = datetime.now(timezone.utc).isoformat()
+    save_active_spec(
+        payload.get("features", []),
+        training_window=payload.get("training_window", DEFAULT_TRAINING_WINDOW),
+        model_type=model_type,
+        model_params=payload.get("model_params", {}),
+        decay_constant_days=float(payload.get("decay_constant_days", DEFAULT_DECAY_CONSTANT_DAYS)),
+        metrics=payload.get("metrics"),
+        notes=payload.get("notes"),
+        rationale=payload.get("rationale"),
+        tags=payload.get("tags", []),
+        runtime_backend=payload.get("runtime_backend", DEFAULT_RUNTIME_BACKEND),
+        artifact_strategy=payload.get("artifact_strategy", DEFAULT_ARTIFACT_STRATEGY),
+        promoted_from=cleaned_name,
+        promoted_at=promoted_at,
+    )
+    return {
+        "name": cleaned_name,
+        "model_type": model_type,
+        "promoted_at": promoted_at,
+    }
+
+
+def _metric_delta(left_value: object, right_value: object) -> float | None:
+    if left_value is None or right_value is None:
+        return None
+    return float(right_value) - float(left_value)
+
+
+def compare_specs(left_name: str, right_name: str) -> dict[str, object]:
+    left = load_spec(left_name)
+    right = load_spec(right_name)
+    left_metrics = left.get("metrics") or {}
+    right_metrics = right.get("metrics") or {}
+    left_walk_forward = left_metrics.get("walk_forward") or {}
+    right_walk_forward = right_metrics.get("walk_forward") or {}
+
+    param_names = sorted(set(left.get("model_params", {})) | set(right.get("model_params", {})))
+    parameter_diffs = [
+        {
+            "name": param_name,
+            "left_value": left.get("model_params", {}).get(param_name),
+            "right_value": right.get("model_params", {}).get(param_name),
+            "different": left.get("model_params", {}).get(param_name) != right.get("model_params", {}).get(param_name),
+        }
+        for param_name in param_names
+    ]
+    feature_set_left = set(left.get("features", []))
+    feature_set_right = set(right.get("features", []))
+    metric_rows = [
+        {
+            "label": "Walk-forward MAE",
+            "left_value": left_walk_forward.get("mae"),
+            "right_value": right_walk_forward.get("mae"),
+            "delta": _metric_delta(left_walk_forward.get("mae"), right_walk_forward.get("mae")),
+        },
+        {
+            "label": "Walk-forward RMSE",
+            "left_value": left_walk_forward.get("rmse"),
+            "right_value": right_walk_forward.get("rmse"),
+            "delta": _metric_delta(left_walk_forward.get("rmse"), right_walk_forward.get("rmse")),
+        },
+        {
+            "label": "Holdout MAE",
+            "left_value": left_metrics.get("mae"),
+            "right_value": right_metrics.get("mae"),
+            "delta": _metric_delta(left_metrics.get("mae"), right_metrics.get("mae")),
+        },
+        {
+            "label": "Holdout RMSE",
+            "left_value": left_metrics.get("rmse"),
+            "right_value": right_metrics.get("rmse"),
+            "delta": _metric_delta(left_metrics.get("rmse"), right_metrics.get("rmse")),
+        },
+        {
+            "label": "Holdout R2",
+            "left_value": left_metrics.get("r2"),
+            "right_value": right_metrics.get("r2"),
+            "delta": _metric_delta(left_metrics.get("r2"), right_metrics.get("r2")),
+        },
+    ]
+    return {
+        "left": left,
+        "right": right,
+        "metric_rows": metric_rows,
+        "parameter_diffs": parameter_diffs,
+        "shared_features": sorted(feature_set_left & feature_set_right),
+        "only_left_features": sorted(feature_set_left - feature_set_right),
+        "only_right_features": sorted(feature_set_right - feature_set_left),
+    }
 
 
 def rename_spec(current_name: str, new_name: str, *, overwrite: bool = False) -> Path:

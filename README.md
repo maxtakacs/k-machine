@@ -17,7 +17,7 @@ It currently supports:
 - building and caching a multi-season Statcast corpus locally
 - deriving a starter-level training table from pitch-level data
 - training multiple scikit-learn regression models for strikeout prediction
-- documenting an experimental path for later H2O AutoML evaluation on the same feature table
+- running optional H2O AutoML experiments against the same engineered feature table with retained saved specs
 - predicting single matchups from the CLI and from a local web UI
 - projecting an entire MLB daily slate from probable starters
 - auto-resolving today's slate or the next eligible regular-season/postseason slate up to 30 days ahead
@@ -109,24 +109,50 @@ The project currently supports these model families inside saved specs:
 - `extra_trees`
 - `random_forest`
 - `poisson_glm`
+- `h2o_automl`
 
-Planned experiment track:
+Optional H2O experiment track:
 
-- `H2O AutoML` is now on the roadmap as an optional experiment layer, not a current runtime dependency
-- rationale: it can search multiple tabular regression families and stacked ensembles on the same engineered features, while still supporting count-oriented distributions and observation weights
-- guardrails: any H2O addition must use time-safe validation for chronological data and will need a separate H2O/MOJO artifact-scoring path before it can become a live spec in the CLI or UI
+- `H2O AutoML` now exists as an optional local experiment backend alongside the scikit-learn families
+- the H2O path reuses the existing engineered starter table and saved-spec registry instead of duplicating feature logic
+- local H2O runs use time-safe external leaderboard frames with `nfolds = 0` plus the existing experiment-system holdout and walk-forward reporting
+- recency weights are passed through an H2O observation-weight column after normalization so the relative weighting matches the current training philosophy without collapsing the effective row count
+- the current stable phase-1 default algorithm set is `GLM, GBM`; `XGBoost` and `DeepLearning` remain disabled
+- H2O artifacts are persisted as MOJO files and reloaded through the normal `load_model_bundle(...)` and `predict_matchup(...)` path, so CLI/UI scoring works for retained H2O specs
+- local H2O runs require the `h2o` Python package plus a local Java runtime; this repo currently uses `openjdk@17`
+- promotion remains stricter than retention: an H2O spec can be kept as a saved experiment even when it trails MAE, but it should not replace the active HistGB default until it clears walk-forward, backtest, and ATS review
 
 The active spec writes to the top-level `models/` directory, and named saved spec artifacts live in `models/specs/`.
+
+Saved spec definitions also now carry generic `runtime_backend` and `artifact_strategy` fields so future
+non-sklearn experiment tracks can plug into the same leaderboard and promotion flow without rewriting the
+spec format first.
+
+Current retained H2O experiment:
+
+- saved spec: [feature_specs/h2o-automl-initial.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/h2o-automl-initial.json)
+- artifact: [models/specs/h2o-automl-initial.mojo.zip](/Users/maxxe/VSCode/Projects/k-machine/models/specs/h2o-automl-initial.mojo.zip)
+- report: [outputs/h2o_automl_step6a.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/h2o_automl_step6a.json)
+- configuration: `last_2_months`, `78` features, `max_models = 1`, `max_runtime_secs = 120`, `include_algos = GBM`
+- current metrics: holdout `MAE 1.9588 / RMSE 2.4347 / R² 0.0923`, walk-forward `MAE 1.8661 / RMSE 2.3437 / R² 0.0974`
+- status: retained for future ATS review, not promoted over the active HistGB default
 
 The current default saved model is [baseline_hgb.metadata.json](/Users/maxxe/VSCode/Projects/k-machine/models/baseline_hgb.metadata.json), which is a tuned `HistGradientBoostingRegressor` with Poisson loss.
 
 Current saved default metrics:
 
-- MAE: `1.8302`
-- RMSE: `2.3047`
-- R²: `0.1342`
+- Holdout MAE: `1.8111`
+- Holdout RMSE: `2.2891`
+- Holdout R²: `0.1459`
+- Walk-forward MAE: `1.8277`
+- Walk-forward RMSE: `2.2883`
+- Walk-forward R²: `0.1538`
+- Walk-forward splits: `4`
 - train rows: `11,644`
 - test rows: `2,934`
+
+The saved active/default artifact is now evaluated on the holdout slice for reporting, then refit on all
+eligible rows through the cutoff date before being written to disk for live prediction.
 
 Current default hyperparameters:
 
@@ -176,6 +202,7 @@ The project now includes a reusable historical backtesting workflow that:
 
 - replays historical starts with `cutoff_date = game_date - 1 day`
 - runs the same saved-spec prediction path used by live forecasts
+- covers first-career starts by falling back to a cold-start pitcher snapshot instead of failing the replay
 - supports date-range batches plus pitcher/team filtered slices
 - stores per-row outputs with predictions, actual strikeouts, feature snapshot metadata, lineup metadata, and saved line-comparison context
 - writes reusable JSON and CSV report bundles under `outputs/backtests/`
@@ -197,12 +224,19 @@ The model tuner currently supports:
 
 - grouped feature selection
 - model-type selection
+- optional H2O AutoML experiment selection with backend-aware artifact metadata
 - advanced per-model hyperparameter controls
 - training-window selection
-- 80/20 time-based train/test split evaluation
+- decay-constant controls in the UI plus multi-decay search support in the CLI workflow
+- holdout plus walk-forward time-based evaluation
 - saving the active spec automatically
-- saving named specs as standalone spec definitions that include model, features, and hyperparameters together
+- saving named specs as standalone experiment specs that include model, features, hyperparameters, decay settings, and experiment metadata together
 - loading previous specs into the editor
+- a saved-spec experiment leaderboard with run date, ranking metrics, config summaries, and promotion status
+- side-by-side spec comparison with metric deltas, parameter diffs, and feature diffs
+- one-click promotion of a trained saved spec back to active without retraining
+- keeping non-promoted saved experiments on the leaderboard when they are still worth tracking for future ATS review
+- notes, rationale, and tag metadata on saved experiments
 - managing all saved specs from the bottom of the page
 - renaming and deleting saved specs
 
@@ -408,12 +442,22 @@ python scripts/compare_models.py
 python scripts/tune_strikeout_models.py \
   --model-type hist_gradient_boosting_poisson \
   --model-type extra_trees \
+  --decay-days 60 \
+  --decay-days 90 \
   --subset-size 12 \
   --subset-size 20 \
   --subset-size 30
 ```
 
-This writes a JSON leaderboard to `outputs/model_search.json`. Add `--persist-best` to save the winning model artifact, and `--save-spec my-search-winner` to save the winning model, feature subset, and hyperparameters as a named spec.
+This writes a JSON leaderboard to `outputs/model_search.json`. The search report now includes walk-forward
+metrics, holdout metrics, and the winning decay schedule for each candidate. Add `--persist-best` to save
+the winning model artifact, and `--save-spec my-search-winner` to save the winning model, feature subset,
+decay setting, and hyperparameters as a named spec.
+
+Additional runtime behavior:
+
+- local parquet loads now suppress low-signal PyArrow CPU-probe stderr noise that can appear in restricted runtimes
+- numerically unstable `poisson_glm` search candidates are skipped, and the search now raises a direct error if no stable candidates survive
 
 ### 7. Pull daily live strikeout lines manually
 
@@ -534,7 +578,7 @@ python scripts/pull_strikeout_lines.py --start-date 2024-03-30 --end-date 2025-0
 - HistGB Poisson:
   - `models/baseline_hgb.joblib`
   - [models/baseline_hgb.metadata.json](/Users/maxxe/VSCode/Projects/k-machine/models/baseline_hgb.metadata.json)
-  - the promoted default now uses a 74-feature opponent-aware mix, including last-10 PA / pitcher-facing K / whiff features plus home/away K-rate splits, with current holdout metrics of `MAE 1.8119`, `RMSE 2.2892`, and `R^2 0.1458`
+  - the promoted default now uses a 78-feature opponent-aware mix, adding last-10 CSW and first-pitch-strike context on top of the prior targeted package, with current holdout metrics of `MAE 1.8111`, `RMSE 2.2891`, and `R^2 0.1459`
 - Extra Trees:
   - `models/extra_trees.joblib`
   - [models/extra_trees.metadata.json](/Users/maxxe/VSCode/Projects/k-machine/models/extra_trees.metadata.json)

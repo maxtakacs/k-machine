@@ -5,7 +5,7 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
-from k_machine.config import BASELINE_FEATURES, BASELINE_TARGET, LINEUP_MATCHUP_FEATURES
+from k_machine.config import BASELINE_FEATURES, BASELINE_TARGET, FEATURE_CATALOG, LINEUP_MATCHUP_FEATURES
 from k_machine.features.opponent import augment_opponent_features, build_opponent_feature_snapshot
 
 
@@ -81,6 +81,14 @@ def _head_to_head_feature_names() -> list[str]:
     ]
 
 
+def _all_known_feature_names() -> list[str]:
+    names: list[str] = []
+    for group_features in FEATURE_CATALOG.values():
+        for feature_name, _ in group_features:
+            names.append(feature_name)
+    return list(dict.fromkeys(names))
+
+
 def _build_head_to_head_snapshot(history: pd.DataFrame, cutoff_date: pd.Timestamp) -> dict[str, float]:
     names = _head_to_head_feature_names()
     if history.empty:
@@ -153,12 +161,26 @@ def augment_baseline_features(starts: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+def _apply_lineup_overrides(
+    row: dict[str, float | int],
+    lineup_matchup_overrides: dict[str, float] | None,
+) -> None:
+    for feature_name in LINEUP_MATCHUP_FEATURES:
+        row.setdefault(feature_name, np.nan)
+    if not lineup_matchup_overrides:
+        return
+    for feature_name in LINEUP_MATCHUP_FEATURES:
+        if feature_name in lineup_matchup_overrides:
+            row[feature_name] = float(lineup_matchup_overrides[feature_name])
+
+
 def build_prediction_feature_row(
     starts: pd.DataFrame,
     pitcher: str,
     opponent_team: str,
     cutoff_date: pd.Timestamp,
     home_start: int,
+    pitcher_hand: str | None = None,
     lineup_matchup_overrides: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     normalized_team = _match_team(opponent_team, starts["batting_team"])
@@ -168,15 +190,6 @@ def build_prediction_feature_row(
         (starts["player_name"] == resolved_pitcher)
         & (starts["game_date"] < cutoff_date)
     ].sort_values("game_date")
-    if history.empty:
-        raise ValueError(f"No starts found for '{resolved_pitcher}' before {cutoff_date.date()}.")
-
-    last_pitcher_row = history.iloc[-1]
-    pitcher_last_3 = history.tail(3)
-    pitcher_last_5 = history.tail(5)
-    pitcher_last_10 = history.tail(10)
-    p_throws = str(last_pitcher_row["p_throws"])
-
     opponent_history = starts[
         (starts["batting_team"] == normalized_team)
         & (starts["game_date"] < cutoff_date)
@@ -184,6 +197,27 @@ def build_prediction_feature_row(
     if opponent_history.empty:
         raise ValueError(f"No opponent history found for team '{normalized_team}'.")
 
+    if history.empty:
+        if not pitcher_hand:
+            raise ValueError(f"No starts found for '{resolved_pitcher}' before {cutoff_date.date()}.")
+        row = {feature_name: np.nan for feature_name in _all_known_feature_names()}
+        row.update(
+            {
+                "home_start": int(home_start),
+                "month": int(cutoff_date.month),
+                "pitcher_start_number": 1.0,
+            }
+        )
+        row.update(build_opponent_feature_snapshot(opponent_history, pitcher_hand=str(pitcher_hand)))
+        row.update(_build_head_to_head_snapshot(pd.DataFrame(columns=starts.columns), cutoff_date))
+        _apply_lineup_overrides(row, lineup_matchup_overrides)
+        return pd.DataFrame([row])
+
+    last_pitcher_row = history.iloc[-1]
+    pitcher_last_3 = history.tail(3)
+    pitcher_last_5 = history.tail(5)
+    pitcher_last_10 = history.tail(10)
+    p_throws = str(last_pitcher_row["p_throws"])
     matchup_history = history[history["batting_team"] == normalized_team]
 
     row = {
@@ -228,9 +262,5 @@ def build_prediction_feature_row(
     }
     row.update(build_opponent_feature_snapshot(opponent_history, pitcher_hand=p_throws))
     row.update(_build_head_to_head_snapshot(matchup_history, cutoff_date))
-    row.update({feature_name: np.nan for feature_name in LINEUP_MATCHUP_FEATURES})
-    if lineup_matchup_overrides:
-        for feature_name in LINEUP_MATCHUP_FEATURES:
-            if feature_name in lineup_matchup_overrides:
-                row[feature_name] = float(lineup_matchup_overrides[feature_name])
+    _apply_lineup_overrides(row, lineup_matchup_overrides)
     return pd.DataFrame([row])

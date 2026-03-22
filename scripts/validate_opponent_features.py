@@ -106,14 +106,14 @@ def _slice_summary(frame: pd.DataFrame, label_column: str, *, label_name: str) -
             {
                 label_name: rendered_label,
                 "rows": int(len(group)),
-                "reference_mae": float(group["reference_abs_error"].mean()),
-                "expanded_mae": float(group["expanded_abs_error"].mean()),
-                "reference_rmse": float(np.sqrt(np.mean(np.square(group["reference_error"])))),
-                "expanded_rmse": float(np.sqrt(np.mean(np.square(group["expanded_error"])))),
-                "mae_improvement": float(group["reference_abs_error"].mean() - group["expanded_abs_error"].mean()),
+                "baseline_mae": float(group["baseline_abs_error"].mean()),
+                "candidate_mae": float(group["candidate_abs_error"].mean()),
+                "baseline_rmse": float(np.sqrt(np.mean(np.square(group["baseline_error"])))),
+                "candidate_rmse": float(np.sqrt(np.mean(np.square(group["candidate_error"])))),
+                "mae_improvement": float(group["baseline_abs_error"].mean() - group["candidate_abs_error"].mean()),
                 "rmse_improvement": float(
-                    np.sqrt(np.mean(np.square(group["reference_error"])))
-                    - np.sqrt(np.mean(np.square(group["expanded_error"])))
+                    np.sqrt(np.mean(np.square(group["baseline_error"])))
+                    - np.sqrt(np.mean(np.square(group["candidate_error"])))
                 ),
             }
         )
@@ -131,22 +131,31 @@ def main() -> None:
         "home_away_splits": HOME_AWAY_SPLIT_FEATURES,
         "targeted_mix": TARGETED_MIX_FEATURES,
     }
-    expanded_features = normalize_feature_selection(
-        list(reference_spec["features"]) + candidate_feature_map[args.candidate]
+    candidate_package = list(candidate_feature_map[args.candidate])
+    baseline_features = normalize_feature_selection(
+        [feature for feature in reference_spec["features"] if feature not in candidate_package]
+    )
+    candidate_features = normalize_feature_selection(
+        baseline_features + candidate_package
+    )
+    comparison_mode = (
+        "ablation"
+        if any(feature in reference_spec["features"] for feature in candidate_package)
+        else "addition"
     )
 
-    reference_eval = evaluate_feature_model(
+    baseline_eval = evaluate_feature_model(
         starts=starts,
-        selected_features=list(reference_spec["features"]),
+        selected_features=baseline_features,
         training_cutoff=cutoff_date,
         training_window=reference_spec["training_window"],
         model_type=reference_spec["model_type"],
         model_params=reference_spec["model_params"],
         test_fraction=0.2,
     )
-    expanded_eval = evaluate_feature_model(
+    candidate_eval = evaluate_feature_model(
         starts=starts,
-        selected_features=expanded_features,
+        selected_features=candidate_features,
         training_cutoff=cutoff_date,
         training_window=reference_spec["training_window"],
         model_type=reference_spec["model_type"],
@@ -154,22 +163,22 @@ def main() -> None:
         test_fraction=0.2,
     )
 
-    comparison = reference_eval.evaluation_frame.merge(
-        expanded_eval.evaluation_frame.loc[:, ["game_pk", "pitcher", "prediction", "abs_error", "strikeouts"]],
+    comparison = baseline_eval.evaluation_frame.merge(
+        candidate_eval.evaluation_frame.loc[:, ["game_pk", "pitcher", "prediction", "abs_error", "strikeouts"]],
         on=["game_pk", "pitcher", "strikeouts"],
         how="inner",
-        suffixes=("_reference", "_expanded"),
+        suffixes=("_baseline", "_candidate"),
     )
     comparison = comparison.rename(
         columns={
-            "prediction_reference": "reference_prediction",
-            "prediction_expanded": "expanded_prediction",
-            "abs_error_reference": "reference_abs_error",
-            "abs_error_expanded": "expanded_abs_error",
+            "prediction_baseline": "baseline_prediction",
+            "prediction_candidate": "candidate_prediction",
+            "abs_error_baseline": "baseline_abs_error",
+            "abs_error_candidate": "candidate_abs_error",
         }
     )
-    comparison["reference_error"] = comparison["reference_prediction"] - comparison["strikeouts"]
-    comparison["expanded_error"] = comparison["expanded_prediction"] - comparison["strikeouts"]
+    comparison["baseline_error"] = comparison["baseline_prediction"] - comparison["strikeouts"]
+    comparison["candidate_error"] = comparison["candidate_prediction"] - comparison["strikeouts"]
     comparison["opponent_location"] = np.where(comparison["home_start"] == 1, "away", "home")
     comparison["season_segment"] = comparison["month"].map(_season_segment)
 
@@ -211,15 +220,18 @@ def main() -> None:
             "training_window": reference_spec["training_window"],
             "feature_count": len(reference_spec["features"]),
         },
+        "comparison_mode": comparison_mode,
         "candidate_name": args.candidate,
-        "expanded_feature_count": len(expanded_features),
+        "baseline_feature_count": len(baseline_features),
+        "candidate_feature_count": len(candidate_features),
+        "candidate_features": candidate_package,
         "comparison": {
-            "reference_mae": float(reference_eval.metrics["mae"]),
-            "expanded_mae": float(expanded_eval.metrics["mae"]),
-            "reference_rmse": float(reference_eval.metrics["rmse"]),
-            "expanded_rmse": float(expanded_eval.metrics["rmse"]),
-            "mae_improvement": float(reference_eval.metrics["mae"] - expanded_eval.metrics["mae"]),
-            "rmse_improvement": float(reference_eval.metrics["rmse"] - expanded_eval.metrics["rmse"]),
+            "baseline_mae": float(baseline_eval.metrics["mae"]),
+            "candidate_mae": float(candidate_eval.metrics["mae"]),
+            "baseline_rmse": float(baseline_eval.metrics["rmse"]),
+            "candidate_rmse": float(candidate_eval.metrics["rmse"]),
+            "mae_improvement": float(baseline_eval.metrics["mae"] - candidate_eval.metrics["mae"]),
+            "rmse_improvement": float(baseline_eval.metrics["rmse"] - candidate_eval.metrics["rmse"]),
             "test_rows": int(len(comparison)),
         },
         "slices": {

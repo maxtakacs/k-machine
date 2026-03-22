@@ -36,13 +36,16 @@ models/specs/*.joblib
 models/specs/*.metadata.json
 !models/specs/opening-day-hgb-tuned.joblib
 !models/specs/opening-day-hgb-tuned.metadata.json
+!models/specs/h2o-automl-initial.metadata.json
 
 # Generated outputs and reports
-outputs/
+outputs/*
+!outputs/h2o_automl_step6a.json
 artifacts/
 
 # Local feature tuner state / experiment specs
 feature_specs/*.json
+!feature_specs/h2o-automl-initial.json
 
 # Temporary files
 *.log

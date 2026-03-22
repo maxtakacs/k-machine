@@ -46,7 +46,7 @@ Completion criteria:
 
 - [x] Build a reusable backtest service that replays historical starts with `cutoff_date = game_date - 1 day` and runs the exact same prediction path used for live forecasts.
   Implementation:
-  `src/k_machine/backtest/service.py` now replays historical starter rows directly through `predict_matchup(...)`, preserving the live feature-build, lineup-resolution, and saved-spec runtime behavior.
+  `src/k_machine/backtest/service.py` now replays historical starter rows directly through `predict_matchup(...)`, preserving the live feature-build, lineup-resolution, and saved-spec runtime behavior. First-career starts now pass pitcher team/hand context through the shared prediction path and use a cold-start feature row instead of failing the replay.
 - [x] Support backtests for both individual matchups and date-range batches so saved specs can be evaluated on realistic historical slices.
   Implementation:
   The backtest service accepts single-matchup slices through pitcher and team filters or full date-range batches across the historical starter table, and the CLI and Flask UI both expose that same range-based workflow.
@@ -147,10 +147,10 @@ Completion criteria:
   Opponent feature logic now lives in `src/k_machine/features/opponent.py`, and both `src/k_machine/data/corpus.py` and `src/k_machine/features/baseline.py` call that shared module instead of maintaining separate rolling-opponent implementations.
 - [x] Add validation slices that measure whether longer windows help overall or only in specific matchups, home/away contexts, or parts of the season.
   Implementation:
-  `scripts/validate_opponent_features.py` now writes `outputs/opponent_feature_validation.json`, comparing the reference saved spec to a candidate opponent-feature package across overall, home/away, handedness, location-by-hand, season-segment, and readiness slices.
+  `scripts/validate_opponent_features.py` now writes `outputs/opponent_feature_validation.json`, using an ablation-safe comparison between a saved-spec anchor and a candidate opponent-feature package across overall, home/away, handedness, location-by-hand, season-segment, and readiness slices. The current `last10_extensions` report compares a 68-feature ablated baseline to the promoted 78-feature default and improves holdout from `MAE 1.8132 / RMSE 2.2911` to `MAE 1.8111 / RMSE 2.2891`.
 - [x] Rerun the tuner and search workflow with the richer opponent feature pool and compare promoted specs against the current tuned HistGB default.
   Implementation:
-  `scripts/search_opponent_feature_candidates.py` now reruns a targeted saved-spec search around the tuned HistGB default and writes `outputs/opponent_feature_candidate_search.json`. That run promoted a 74-feature HistGB mix adding last-10 PA, pitcher-facing K rate, and whiff features plus home/away K-rate splits, improving the holdout from `MAE 1.8138 / RMSE 2.2928` to `MAE 1.8119 / RMSE 2.2892`. The promoted artifacts now back both `feature_specs/active.json` and `feature_specs/opening-day-hgb-tuned.json`.
+  `scripts/search_opponent_feature_candidates.py` now reruns a targeted saved-spec search around the tuned HistGB default and writes `outputs/opponent_feature_candidate_search.json`. The promoted artifacts now back both `feature_specs/active.json` and `feature_specs/opening-day-hgb-tuned.json` with a 78-feature HistGB mix that adds last-10 CSW and first-pitch-strike features on top of the prior targeted package, improving holdout to `MAE 1.8111 / RMSE 2.2891`. The latest rerun keeps that 78-feature default on top of the local candidate leaderboard while the 90-feature expanded pools regress to `MAE 1.8228 / RMSE 2.3137`.
 
 Completion criteria:
 
@@ -159,12 +159,24 @@ Completion criteria:
 
 ### 6. [Next][Plan][Recommended] Model Tuner expansion into a real experiment system
 
-- [ ] Add walk-forward cross-validation support so saved specs are ranked on multiple time splits instead of only one 80/20 split.
-- [ ] Add decay-constant tuning to the tuner and search workflow, including support for testing more than one recency schedule per model family.
-- [ ] Add a spec leaderboard that stores run date, metrics, feature count, training window, hyperparameters, and promotion status.
-- [ ] Add spec comparison views showing metrics deltas, parameter diffs, and feature diffs between two saved specs.
-- [ ] Add rollback/promotion workflows so a saved spec can be promoted to active without retraining when the artifact already exists.
-- [ ] Add richer experiment metadata such as user notes, rationale, and model family tags.
+- [x] Add walk-forward cross-validation support so saved specs are ranked on multiple time splits instead of only one 80/20 split.
+  Implementation:
+  `src/k_machine/models/training.py` now records a four-split walk-forward summary alongside the existing holdout slice, and both saved-spec metadata and the model-tuner result card surface those walk-forward metrics. The saved active/default HistGB artifact was retrained under this flow and now records `walk_forward MAE 1.8277 / RMSE 2.2883 / R² 0.1538`.
+- [x] Add decay-constant tuning to the tuner and search workflow, including support for testing more than one recency schedule per model family.
+  Implementation:
+  The model tuner now exposes a `Decay Days` control, `src/k_machine/models/optimization.py` can evaluate more than one decay schedule per search run, and `scripts/tune_strikeout_models.py` now accepts repeated `--decay-days` flags so broader searches can compare multiple recency schedules in one pass.
+- [x] Add a spec leaderboard that stores run date, metrics, feature count, training window, hyperparameters, and promotion status.
+  Implementation:
+  Saved specs are now normalized into an experiment-registry view in `src/k_machine/tuning/specs.py` and rendered in `src/k_machine/ui/templates/tuner.html` with saved date, walk-forward and holdout metrics, feature count, training window, decay setting, hyperparameters, and explicit promotion status.
+- [x] Add spec comparison views showing metrics deltas, parameter diffs, and feature diffs between two saved specs.
+  Implementation:
+  `compare_specs(...)` in `src/k_machine/tuning/specs.py` now powers a dedicated compare form on the Model Tuner page, showing metric deltas plus parameter and feature-set differences between any two saved specs.
+- [x] Add rollback/promotion workflows so a saved spec can be promoted to active without retraining when the artifact already exists.
+  Implementation:
+  `promote_spec(...)` now copies an already-trained saved artifact into the active spec slot, preserves the saved-spec metadata, stamps `promoted_from` and `promoted_at`, and the Model Tuner now exposes a `Promote` action for trained saved specs.
+- [x] Add richer experiment metadata such as user notes, rationale, and model family tags.
+  Implementation:
+  Saved specs now carry freeform notes, rationale, and tag lists, and the spec schema also reserves `runtime_backend` and `artifact_strategy` fields so the future H2O experiment track can reuse the same registry/promotion surface.
 
 Completion criteria:
 
@@ -173,12 +185,28 @@ Completion criteria:
 
 ### 6A. [Recommended] H2O AutoML experiment track for count regression
 
-- [ ] Add an optional H2O training adapter that consumes the existing engineered starter table and selected feature list without duplicating feature logic inside H2O.
-- [ ] Keep evaluation time-safe by using walk-forward splits or explicit validation and leaderboard frames with `nfolds = 0`, or by supplying a time-based `fold_column`; do not rely on randomized default folds for chronological data.
-- [ ] Pass the existing recency sample weights through an H2O observation-weight column so AutoML experiments preserve the current recency emphasis.
-- [ ] Limit the first H2O experiment set to tabular/count-friendly algorithms such as GBM, GLM, XGBoost, and stacked ensembles, and exclude deep learning unless later evidence justifies the extra complexity.
-- [ ] Decide on artifact strategy before any promotion: use H2O binary models only for local experiments, or add MOJO export/import plus a runtime scoring adapter for live CLI/UI prediction.
-- [ ] Promote an H2O-backed spec only if it beats the current tuned HistGB default on walk-forward, backtest, and ATS-style evaluation while keeping local runtime overhead acceptable.
+Current consideration already in place:
+
+- Saved-spec metadata now includes generic `runtime_backend` and `artifact_strategy` fields, and the experiment leaderboard/promotion flow already reads those fields without assuming every future backend will remain pure scikit-learn joblib forever.
+
+- [x] Add an optional H2O training adapter that consumes the existing engineered starter table and selected feature list without duplicating feature logic inside H2O.
+  Implementation:
+  `src/k_machine/models/h2o_backend.py` now trains `h2o_automl` runs directly from the existing engineered pandas frame, and the shared experiment/prediction services load the backend through generic `runtime_backend` and `artifact_strategy` metadata instead of branching the feature pipeline.
+- [x] Keep evaluation time-safe by using walk-forward splits or explicit validation and leaderboard frames with `nfolds = 0`, or by supplying a time-based `fold_column`; do not rely on randomized default folds for chronological data.
+  Implementation:
+  The H2O adapter now trains with `nfolds = 0` and an explicit chronological leaderboard split, while the outer experiment system continues to record the same holdout and four-split walk-forward summaries used by the scikit-learn families.
+- [x] Pass the existing recency sample weights through an H2O observation-weight column so AutoML experiments preserve the current recency emphasis.
+  Implementation:
+  The H2O backend now forwards recency weights through `__sample_weight`, normalizing them before H2O ingestion so relative recency emphasis is preserved without collapsing the effective row count.
+- [x] Limit the first H2O experiment set to tabular/count-friendly algorithms such as GBM, GLM, XGBoost, and stacked ensembles, and exclude deep learning unless later evidence justifies the extra complexity.
+  Implementation:
+  The phase-1 H2O defaults are intentionally narrowed to the stable `GLM, GBM` subset, with `XGBoost` disabled at JVM startup and `DeepLearning` excluded from the adapter.
+- [x] Decide on artifact strategy before any promotion: use H2O binary models only for local experiments, or add MOJO export/import plus a runtime scoring adapter for live CLI/UI prediction.
+  Implementation:
+  The H2O path now uses MOJO export/import. Named-spec artifacts write to `models/specs/*.mojo.zip`, `load_model_bundle(...)` reloads them through `h2o.import_mojo(...)`, and `predict_matchup(...)` scores them through the same runtime path used by the UI and CLI.
+- [x] Promote an H2O-backed spec only if it beats the current tuned HistGB default on walk-forward, backtest, and ATS-style evaluation while keeping local runtime overhead acceptable.
+  Implementation:
+  The first retained H2O spec is [feature_specs/h2o-automl-initial.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/h2o-automl-initial.json), backed by [models/specs/h2o-automl-initial.mojo.zip](/Users/maxxe/VSCode/Projects/k-machine/models/specs/h2o-automl-initial.mojo.zip) and [outputs/h2o_automl_step6a.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/h2o_automl_step6a.json). It is intentionally kept as a saved experiment, not promoted, because ATS evidence is not available yet and the active HistGB default remains stronger on the current global benchmark.
 
 Completion criteria:
 

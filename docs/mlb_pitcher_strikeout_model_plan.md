@@ -29,7 +29,12 @@ The system should:
 
 TensorFlow and PyTorch should be treated as optional later experiments, not the first implementation. This problem is tabular and medium-sized, so `scikit-learn` is the fastest way to get a reliable local system running.
 
-`H2O AutoML` is a viable later experiment for this project because it can search multiple strong tabular model families on regression problems, supports observation weights, and can run Poisson-style count modeling. It should remain a later experiment instead of the first production runtime because it introduces an H2O/JVM server lifecycle, a separate model-artifact format, and additional scoring/runtime integration work compared with the current lightweight `scikit-learn` path.
+`H2O AutoML` is a viable later experiment for this project because it can search multiple strong tabular model families on regression problems, supports observation weights, and can run Poisson-style count modeling. It should remain an optional experiment path instead of the first production runtime because it introduces an H2O/JVM server lifecycle, a separate model-artifact format, and additional scoring/runtime integration work compared with the current lightweight `scikit-learn` path.
+
+Current implementation note:
+
+- the optional `h2o_automl` family is now wired into the saved-spec registry and prediction runtime through MOJO artifacts
+- the first retained H2O spec is `h2o-automl-initial`, trained on the current 78-feature package with a bounded `last_2_months` window and kept for future ATS review rather than promotion
 
 ## Core Modeling Principle
 
@@ -216,8 +221,8 @@ Current implementation note:
 
 - opponent feature generation now lives in `src/k_machine/features/opponent.py`
 - the live and training paths now share last-10 overall and same-hand opponent windows for strikeouts, plate appearances, K rate, whiff rate, CSW rate, first-pitch strike rate, and pitcher-facing K rate
-- the promoted HistGB default now also uses targeted home/away opponent K-rate splits plus same-hand variants
-- the current validation and candidate-search artifacts for this feature track live in `outputs/opponent_feature_validation.json` and `outputs/opponent_feature_candidate_search.json`
+- the promoted HistGB default now also uses targeted home/away opponent K-rate splits plus same-hand variants and the remaining last-10 CSW / first-pitch-strike extensions
+- the current validation and candidate-search artifacts for this feature track live in `outputs/opponent_feature_validation.json` and `outputs/opponent_feature_candidate_search.json`, with the validation report now using an ablation-safe baseline so promoted packages still show measurable incremental value
 
 ## 6. Pitcher-versus-opponent history features
 
@@ -401,15 +406,21 @@ Only consider TensorFlow or PyTorch later if:
 - the project expands to larger multimodal inputs
 - a simple tabular model clearly plateaus
 
-If `H2O AutoML` is added, use it with these constraints:
+If `H2O AutoML` is used, keep these constraints:
 
 - Keep the current Python feature-engineering pipeline as the source of truth and only hand the finished feature table into H2O.
 - Preserve recency weighting through an observation-weight column so H2O runs match the current training philosophy.
+- Reuse the saved-spec registry fields `runtime_backend` and `artifact_strategy` so H2O experiments can sit on the same leaderboard and promotion surface instead of creating a parallel spec format.
 - Treat chronological leakage as a hard blocker:
   - use walk-forward splits or explicit time-based validation and leaderboard frames
   - if cross-validation is used, drive it with a time-aware fold assignment rather than randomized default folds
 - Use fixed `max_models`, a fixed seed, and initially exclude deep learning so experiments stay reproducible and aligned with the local tabular use case.
 - Only promote an H2O-backed spec if it beats the strongest saved `HistGradientBoostingRegressor` family on the same walk-forward/backtest metrics and the runtime overhead is acceptable for local CLI/UI prediction.
+
+Current implementation note:
+
+- the phase-1 default H2O include-algo set is intentionally narrowed to `GLM, GBM` for local stability, with `XGBoost` disabled and `DeepLearning` excluded
+- MOJO export/import is now the chosen artifact strategy for live scoring, and the shared prediction service can reload retained H2O specs without special-case CLI/UI code
 
 ## Pipeline Implementation Steps
 

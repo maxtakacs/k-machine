@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
+os.environ.setdefault("LOKY_MAX_CPU_COUNT", str(max(1, (os.cpu_count() or 1) - 1)))
 DATA_DIR = ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
 ODDS_DATA_DIR = DATA_DIR / "odds"
@@ -17,6 +19,7 @@ BACKTEST_REPORT_DIR = OUTPUT_DIR / "backtests"
 PREDICTION_REVIEW_DIR = OUTPUT_DIR / "prediction_reviews"
 SCRIPT_DIR = ROOT / "scripts"
 FEATURE_SPEC_DIR = ROOT / "feature_specs"
+MPLCONFIGDIR = ROOT / ".mplconfig"
 
 STARTER_TABLE_PATH = OUTPUT_DIR / "starter_game_table.parquet"
 DEFAULT_MODEL_NAME = "baseline_hgb"
@@ -189,21 +192,41 @@ MODEL_CATALOG = {
         "label": "HistGB Poisson",
         "description": "Gradient-boosted trees with Poisson loss for count predictions.",
         "artifact_name": "baseline_hgb",
+        "artifact_extension": ".joblib",
+        "runtime_backend": "sklearn",
+        "artifact_strategy": "joblib",
     },
     "extra_trees": {
         "label": "Extra Trees",
         "description": "Randomized tree ensemble that is often strong on noisy tabular data.",
         "artifact_name": "extra_trees",
+        "artifact_extension": ".joblib",
+        "runtime_backend": "sklearn",
+        "artifact_strategy": "joblib",
     },
     "random_forest": {
         "label": "Random Forest",
         "description": "Bagged tree ensemble that captures nonlinear interactions robustly.",
         "artifact_name": "random_forest",
+        "artifact_extension": ".joblib",
+        "runtime_backend": "sklearn",
+        "artifact_strategy": "joblib",
     },
     "poisson_glm": {
         "label": "Poisson GLM",
         "description": "Generalized linear model baseline for count targets with standardized inputs.",
         "artifact_name": "poisson_glm",
+        "artifact_extension": ".joblib",
+        "runtime_backend": "sklearn",
+        "artifact_strategy": "joblib",
+    },
+    "h2o_automl": {
+        "label": "H2O AutoML",
+        "description": "Optional local H2O AutoML experiment backend for count-focused tabular ensembles.",
+        "artifact_name": "h2o_automl",
+        "artifact_extension": ".mojo.zip",
+        "runtime_backend": "h2o",
+        "artifact_strategy": "h2o_mojo",
     },
 }
 
@@ -394,6 +417,75 @@ MODEL_HYPERPARAMETER_CATALOG = {
             },
         ],
     },
+    "h2o_automl": {
+        "label": "H2O AutoML",
+        "summary": "Time-safe H2O AutoML controls for local regression experiments using leaderboard frames instead of randomized folds.",
+        "fields": [
+            {
+                "name": "max_models",
+                "label": "Max models",
+                "description": "Upper bound on H2O model count per run.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 12,
+            },
+            {
+                "name": "max_runtime_secs",
+                "label": "Max runtime secs",
+                "description": "Leave blank to use the default bounded runtime budget for the chosen model count.",
+                "input": "text",
+                "coerce": "optional_int",
+                "placeholder": "None",
+                "default": None,
+            },
+            {
+                "name": "seed",
+                "label": "Seed",
+                "description": "Random seed for reproducible AutoML ordering.",
+                "input": "number",
+                "coerce": "int",
+                "step": "1",
+                "default": 42,
+            },
+            {
+                "name": "distribution",
+                "label": "Distribution",
+                "description": "Regression distribution handed to AutoML.",
+                "input": "text",
+                "coerce": "auto",
+                "placeholder": "poisson",
+                "default": "poisson",
+            },
+            {
+                "name": "sort_metric",
+                "label": "Sort metric",
+                "description": "Leaderboard metric for choosing the AutoML leader.",
+                "input": "text",
+                "coerce": "auto",
+                "placeholder": "MAE",
+                "default": "MAE",
+            },
+            {
+                "name": "stopping_metric",
+                "label": "Stopping metric",
+                "description": "Metric used for early stopping inside eligible learners.",
+                "input": "text",
+                "coerce": "auto",
+                "placeholder": "MAE",
+                "default": "MAE",
+            },
+            {
+                "name": "include_algos",
+                "label": "Include algos",
+                "description": "Comma-separated H2O algos. GLM and GBM are the stable phase-1 default; XGBoost and DeepLearning stay disabled.",
+                "input": "text",
+                "coerce": "auto",
+                "placeholder": "GLM, GBM",
+                "default": "GLM, GBM",
+            },
+        ],
+    },
 }
 
 MLB_TEAM_ALIASES = {
@@ -430,13 +522,35 @@ MLB_TEAM_ALIASES = {
 }
 
 
+def model_artifact_extension(model_type: str) -> str:
+    model_meta = MODEL_CATALOG.get(model_type)
+    if model_meta is None:
+        raise ValueError(f"Unknown model type '{model_type}'.")
+    return str(model_meta.get("artifact_extension", ".joblib"))
+
+
+def model_runtime_backend(model_type: str) -> str:
+    model_meta = MODEL_CATALOG.get(model_type)
+    if model_meta is None:
+        raise ValueError(f"Unknown model type '{model_type}'.")
+    return str(model_meta.get("runtime_backend", "sklearn"))
+
+
+def model_artifact_strategy(model_type: str) -> str:
+    model_meta = MODEL_CATALOG.get(model_type)
+    if model_meta is None:
+        raise ValueError(f"Unknown model type '{model_type}'.")
+    return str(model_meta.get("artifact_strategy", "joblib"))
+
+
 def model_artifact_paths(model_type: str) -> tuple[Path, Path]:
     model_meta = MODEL_CATALOG.get(model_type)
     if model_meta is None:
         raise ValueError(f"Unknown model type '{model_type}'.")
     artifact_name = str(model_meta["artifact_name"])
+    artifact_extension = model_artifact_extension(model_type)
     return (
-        MODEL_DIR / f"{artifact_name}.joblib",
+        MODEL_DIR / f"{artifact_name}{artifact_extension}",
         MODEL_DIR / f"{artifact_name}.metadata.json",
     )
 

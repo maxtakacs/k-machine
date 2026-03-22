@@ -12,6 +12,8 @@ from k_machine.config import (
     DEFAULT_MODEL_TYPE,
     DEFAULT_TRAINING_WINDOW,
     STARTER_TABLE_PATH,
+    model_artifact_strategy,
+    model_runtime_backend,
 )
 from k_machine.data.corpus import build_training_corpus, save_training_corpus
 from k_machine.data.io import load_starter_table
@@ -129,6 +131,8 @@ def _ensure_model_current(
         "features": selected_features,
         "training_window": training_window,
         "metrics": metrics,
+        "runtime_backend": model_runtime_backend(model_type),
+        "artifact_strategy": model_artifact_strategy(model_type),
     }
     return trained_model, metadata, True, (
         f"Retrained spec '{spec_name}' ({model_type}) through {source_max_date} using the '{training_window}' training window."

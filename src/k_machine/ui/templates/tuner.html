@@ -8,7 +8,7 @@
     <p class="eyebrow">Specs</p>
     <h1>Model Tuner</h1>
     <p class="hero-copy">
-      Configure a spec, train it, and keep saved versions ready for the workbench and slate pages.
+      Configure an experiment, evaluate it on holdout and walk-forward splits, and keep ranked saved specs ready for prediction and promotion.
     </p>
     <div class="meta-strip">
       <div>
@@ -18,6 +18,10 @@
       <div>
         <span class="meta-label">Latest local data</span>
         <strong>{{ source_max_date|human_date }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Primary ranking</span>
+        <strong>Walk-forward MAE</strong>
       </div>
     </div>
   </section>
@@ -49,7 +53,7 @@
           <h2>Configure spec.</h2>
         </div>
         <p class="block-copy">
-          Active and named specs keep the full feature set and parameter block together.
+          Active and named specs now keep features, decay schedule, model settings, and experiment notes together.
         </p>
       </div>
 
@@ -85,6 +89,17 @@
               </option>
               {% endfor %}
             </select>
+          </label>
+
+          <label>
+            <span>Decay Days</span>
+            <input
+              type="number"
+              step="1"
+              min="1"
+              name="decay_constant_days"
+              value="{{ tuner_form.decay_constant_days }}"
+            >
           </label>
 
           <label class="checkbox-row inline-checkbox">
@@ -124,6 +139,29 @@
               </div>
             </section>
             {% endfor %}
+          </div>
+        </details>
+
+        <details class="advanced-panel" open>
+          <summary>Experiment metadata</summary>
+          <div class="advanced-panel-body">
+            <div class="model-parameter-grid">
+              <label>
+                <span>Tags</span>
+                <input type="text" name="tags" value="{{ tuner_form.tags_text }}" placeholder="for example: histgb, walk-forward, step6">
+                <small>Comma-separated experiment or model-family tags.</small>
+              </label>
+              <label>
+                <span>Notes</span>
+                <textarea name="notes" rows="3" placeholder="Short note about what this run is for.">{{ tuner_form.notes }}</textarea>
+                <small>Visible in the experiment leaderboard.</small>
+              </label>
+              <label>
+                <span>Rationale</span>
+                <textarea name="rationale" rows="3" placeholder="Why this feature set or tuning direction matters.">{{ tuner_form.rationale }}</textarea>
+                <small>Useful for future rollback and comparison decisions.</small>
+              </label>
+            </div>
           </div>
         </details>
 
@@ -175,24 +213,34 @@
       <section class="result-card tuner-result">
         <div class="result-header">
           <div>
-            <p class="result-label">Latest tuner run</p>
-            <h2>{{ "%.3f"|format(tuner_result.metrics.mae) }} MAE</h2>
+            <p class="result-label">Latest experiment run</p>
+            <h2>{{ "%.3f"|format(tuner_result.metrics.walk_forward.mae if tuner_result.metrics.walk_forward and tuner_result.metrics.walk_forward.mae is not none else tuner_result.metrics.mae) }} MAE</h2>
           </div>
           <div class="result-meta">
             <p><span>Model</span>{{ model_catalog[tuner_result.model_type].label if tuner_result.model_type in model_catalog else tuner_result.model_type }}</p>
             <p><span>Features</span>{{ tuner_result.metrics.feature_count|int }}</p>
-            <p><span>Split</span>{{ (100 - (tuner_result.metrics.test_fraction * 100))|int }}/{{ (tuner_result.metrics.test_fraction * 100)|int }}</p>
+            <p><span>Decay</span>{{ tuner_result.decay_constant_days|int }} days</p>
+            <p><span>Holdout</span>{{ (100 - (tuner_result.metrics.test_fraction * 100))|int }}/{{ (tuner_result.metrics.test_fraction * 100)|int }}</p>
+            <p><span>WF Splits</span>{{ tuner_result.metrics.walk_forward.split_count if tuner_result.metrics.walk_forward else 0 }}</p>
             <p><span>Cutoff</span>{{ tuner_result.metrics.training_cutoff }}</p>
             <p><span>Window</span>{{ training_windows[tuner_result.training_window].label if tuner_result.training_window in training_windows else tuner_result.training_window }}</p>
           </div>
         </div>
         <div class="summary-grid">
           <article>
-            <p class="summary-label">Accuracy</p>
+            <p class="summary-label">Holdout</p>
             <ul>
               <li>MAE: {{ "%.3f"|format(tuner_result.metrics.mae) }}</li>
               <li>RMSE: {{ "%.3f"|format(tuner_result.metrics.rmse) }}</li>
               <li>R²: {{ "%.3f"|format(tuner_result.metrics.r2) }}</li>
+            </ul>
+          </article>
+          <article>
+            <p class="summary-label">Walk-forward</p>
+            <ul>
+              <li>MAE: {{ "%.3f"|format(tuner_result.metrics.walk_forward.mae) if tuner_result.metrics.walk_forward and tuner_result.metrics.walk_forward.mae is not none else "n/a" }}</li>
+              <li>RMSE: {{ "%.3f"|format(tuner_result.metrics.walk_forward.rmse) if tuner_result.metrics.walk_forward and tuner_result.metrics.walk_forward.rmse is not none else "n/a" }}</li>
+              <li>R²: {{ "%.3f"|format(tuner_result.metrics.walk_forward.r2) if tuner_result.metrics.walk_forward and tuner_result.metrics.walk_forward.r2 is not none else "n/a" }}</li>
             </ul>
           </article>
           <article>
@@ -223,6 +271,14 @@
               {% endfor %}
             </ul>
           </article>
+          <article>
+            <p class="summary-label">Experiment Metadata</p>
+            <ul>
+              <li>Tags: {{ tuner_result.tags|join(", ") if tuner_result.tags else "none" }}</li>
+              <li>Notes: {{ tuner_result.notes or "none" }}</li>
+              <li>Rationale: {{ tuner_result.rationale or "none" }}</li>
+            </ul>
+          </article>
         </div>
       </section>
       {% endif %}
@@ -230,21 +286,105 @@
       <section class="spec-library">
         <div class="block-header spec-library-header">
           <div>
-            <p class="eyebrow">Saved Specs</p>
-            <h2>Saved specs.</h2>
+            <p class="eyebrow">Experiment Registry</p>
+            <h2>Saved spec leaderboard.</h2>
           </div>
           <p class="block-copy">
-            Saved specs keep features, model type, and hyperparameters together.
+            Saved specs are ranked by walk-forward MAE, compared side by side, and can be promoted to active without retraining when artifacts already exist.
           </p>
         </div>
+
+        <form class="load-form" method="post" action="{{ url_for('model_tuner_compare') }}">
+          <label>
+            <span>Compare Left</span>
+            <select name="left_spec_name">
+              {% for spec in saved_specs %}
+              <option value="{{ spec.name }}" {% if spec_compare_form.left_spec_name == spec.name %}selected{% endif %}>{{ spec.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>
+            <span>Compare Right</span>
+            <select name="right_spec_name">
+              <option value="">Choose a spec</option>
+              {% for spec in saved_specs %}
+              <option value="{{ spec.name }}" {% if spec_compare_form.right_spec_name == spec.name %}selected{% endif %}>{{ spec.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button class="secondary-button" type="submit">Compare Specs</button>
+        </form>
+
+        {% if spec_comparison %}
+        <section class="result-card tuner-result">
+          <div class="result-header">
+            <div>
+              <p class="result-label">Spec comparison</p>
+              <h2>{{ spec_comparison.left.name }} vs {{ spec_comparison.right.name }}</h2>
+            </div>
+          </div>
+          <div class="summary-grid">
+            <article>
+              <p class="summary-label">Metric Deltas</p>
+              <ul>
+                {% for row in spec_comparison.metric_rows %}
+                <li>{{ row.label }}: {{ "%.3f"|format(row.left_value) if row.left_value is not none else "n/a" }} -> {{ "%.3f"|format(row.right_value) if row.right_value is not none else "n/a" }}{% if row.delta is not none %} (Δ {{ "%.3f"|format(row.delta) }}){% endif %}</li>
+                {% endfor %}
+              </ul>
+            </article>
+            <article>
+              <p class="summary-label">Parameter Diffs</p>
+              <ul>
+                {% for row in spec_comparison.parameter_diffs %}
+                {% if row.different %}
+                <li>{{ row.name }}: {{ row.left_value }} -> {{ row.right_value }}</li>
+                {% endif %}
+                {% endfor %}
+                {% if (spec_comparison.parameter_diffs | selectattr("different") | list | length) == 0 %}
+                <li>No parameter differences.</li>
+                {% endif %}
+              </ul>
+            </article>
+            <article>
+              <p class="summary-label">{{ spec_comparison.left.name }} only</p>
+              <ul>
+                {% for feature_name in spec_comparison.only_left_features[:10] %}
+                <li>{{ feature_name }}</li>
+                {% endfor %}
+                {% if not spec_comparison.only_left_features %}
+                <li>No unique features.</li>
+                {% endif %}
+                {% if spec_comparison.only_left_features|length > 10 %}
+                <li>+ {{ spec_comparison.only_left_features|length - 10 }} more</li>
+                {% endif %}
+              </ul>
+            </article>
+            <article>
+              <p class="summary-label">{{ spec_comparison.right.name }} only</p>
+              <ul>
+                {% for feature_name in spec_comparison.only_right_features[:10] %}
+                <li>{{ feature_name }}</li>
+                {% endfor %}
+                {% if not spec_comparison.only_right_features %}
+                <li>No unique features.</li>
+                {% endif %}
+                {% if spec_comparison.only_right_features|length > 10 %}
+                <li>+ {{ spec_comparison.only_right_features|length - 10 }} more</li>
+                {% endif %}
+              </ul>
+            </article>
+          </div>
+        </section>
+        {% endif %}
 
         <div class="table-shell">
           <table class="slate-table spec-table">
             <thead>
               <tr>
+                <th>Rank</th>
                 <th>Name</th>
-                <th>Model</th>
-                <th>Window</th>
+                <th>Metrics</th>
+                <th>Config</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>
@@ -252,30 +392,66 @@
             <tbody>
               {% for spec in saved_specs %}
               <tr>
+                <td>#{{ loop.index }}</td>
                 <td>
                   <strong>{{ spec.name }}</strong>
-                  <div class="table-subtext">{{ spec.feature_count }} features{% if spec.notes %} · {{ spec.notes }}{% endif %}</div>
+                  <div class="table-subtext">
+                    {{ spec.feature_count }} features
+                    {% if spec.tags %} · {{ spec.tags|join(", ") }}{% endif %}
+                    {% if spec.notes %} · {{ spec.notes }}{% endif %}
+                  </div>
+                  <div class="table-subtext">
+                    Saved {{ spec.saved_at[:10] if spec.saved_at else "unknown" }}
+                  </div>
+                </td>
+                <td>
+                  <div class="table-subtext">
+                    WF MAE:
+                    {{ "%.3f"|format(spec.walk_forward_mae) if spec.walk_forward_mae is not none else "n/a" }}
+                  </div>
+                  <div class="table-subtext">
+                    Holdout MAE:
+                    {{ "%.3f"|format(spec.holdout_mae) if spec.holdout_mae is not none else "n/a" }}
+                  </div>
                 </td>
                 <td>
                   <div>{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type }}</div>
+                  <div class="table-subtext">
+                    {{ training_windows[spec.training_window].label if spec.training_window in training_windows else spec.training_window }}
+                    · decay={{ spec.decay_constant_days|int }}
+                  </div>
                   <div class="table-subtext">
                     {% for param_name, param_value in spec.model_params.items() %}
                     {{ param_name }}={{ param_value }}{% if not loop.last %}, {% endif %}
                     {% endfor %}
                   </div>
                 </td>
-                <td>{{ training_windows[spec.training_window].label if spec.training_window in training_windows else spec.training_window }}</td>
                 <td>
                   {% if spec.is_active %}<div>Active spec</div>{% endif %}
                   <div class="table-subtext">
+                    Status: {{ spec.promotion_status }}
+                  </div>
+                  <div class="table-subtext">
                     {{ "Trained artifact ready" if spec.has_trained_model else "Will train on first use" }}
                   </div>
+                  {% if spec.promoted_from %}
+                  <div class="table-subtext">Promoted from {{ spec.promoted_from }}</div>
+                  {% endif %}
+                  {% if spec.promoted_at %}
+                  <div class="table-subtext">Promoted {{ spec.promoted_at[:10] }}</div>
+                  {% endif %}
                 </td>
                 <td class="spec-actions-cell">
                   <form method="post" action="{{ url_for('model_tuner_load') }}" class="spec-action-form">
                     <input type="hidden" name="load_spec_name" value="{{ spec.name }}">
                     <button class="secondary-button" type="submit">Edit</button>
                   </form>
+                  {% if not spec.is_active and spec.has_trained_model %}
+                  <form method="post" action="{{ url_for('model_tuner_promote') }}" class="spec-action-form">
+                    <input type="hidden" name="promote_spec_name" value="{{ spec.name }}">
+                    <button class="secondary-button" type="submit">Promote</button>
+                  </form>
+                  {% endif %}
                   {% if not spec.is_active %}
                   <form method="post" action="{{ url_for('model_tuner_rename') }}" class="spec-action-form spec-rename-form">
                     <input type="hidden" name="rename_from" value="{{ spec.name }}">

@@ -84,7 +84,11 @@
     "opp_home_k_rate",
     "opp_home_k_rate_vs_hand",
     "opp_away_k_rate",
-    "opp_away_k_rate_vs_hand"
+    "opp_away_k_rate_vs_hand",
+    "opp_csw_rate_last_10",
+    "opp_first_pitch_strike_rate_last_10",
+    "opp_csw_rate_vs_hand_last_10",
+    "opp_first_pitch_strike_rate_vs_hand_last_10"
   ],
   "training_window": "all_available",
   "metrics": {
@@ -102,14 +106,67 @@
     "split_date": "2025-06-08",
     "train_rows": 11644.0,
     "test_rows": 2934.0,
-    "mae": 1.8118597138244985,
-    "rmse": 2.28917145799292,
-    "r2": 0.1458026477106229,
+    "mae": 1.8111197951442046,
+    "rmse": 2.2890660672536796,
+    "r2": 0.14588129836633534,
     "baseline_mae": 1.9739196480360208,
     "decay_constant_days": 90.0,
     "source_max_date": "2025-09-28",
-    "feature_count": 74.0,
+    "feature_count": 78.0,
     "test_fraction": 0.2,
+    "walk_forward": {
+      "enabled": true,
+      "split_count": 4,
+      "mae": 1.8276858736573451,
+      "rmse": 2.2883412895770268,
+      "r2": 0.15377594357172839,
+      "folds": [
+        {
+          "fold_index": 1,
+          "train_rows": 2918,
+          "valid_rows": 2915,
+          "train_end_date": "2023-07-21",
+          "valid_start_date": "2023-07-21",
+          "valid_end_date": "2024-05-03",
+          "mae": 1.8230771716459229,
+          "rmse": 2.2915171715671736,
+          "r2": 0.15267230341769622
+        },
+        {
+          "fold_index": 2,
+          "train_rows": 5833,
+          "valid_rows": 2915,
+          "train_end_date": "2024-05-03",
+          "valid_start_date": "2024-05-03",
+          "valid_end_date": "2024-08-24",
+          "mae": 1.866685897541594,
+          "rmse": 2.3159541816057723,
+          "r2": 0.15368674510360048
+        },
+        {
+          "fold_index": 3,
+          "train_rows": 8748,
+          "valid_rows": 2915,
+          "train_end_date": "2024-08-24",
+          "valid_start_date": "2024-08-24",
+          "valid_end_date": "2025-06-08",
+          "mae": 1.8035613371863362,
+          "rmse": 2.2536640829603782,
+          "r2": 0.16573961332028064
+        },
+        {
+          "fold_index": 4,
+          "train_rows": 11663,
+          "valid_rows": 2915,
+          "train_end_date": "2025-06-08",
+          "valid_start_date": "2025-06-08",
+          "valid_end_date": "2025-09-28",
+          "mae": 1.8174190882555272,
+          "rmse": 2.292229722174783,
+          "r2": 0.1430051124453362
+        }
+      ]
+    },
     "ats": {
       "line_coverage": 0.0,
       "line_matched_games": 0,

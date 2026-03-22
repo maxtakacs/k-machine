@@ -25,6 +25,8 @@ from k_machine.config import (
     MODEL_CATALOG,
     MODEL_HYPERPARAMETER_CATALOG,
     TRAINING_WINDOW_PRESETS,
+    model_artifact_strategy,
+    model_runtime_backend,
 )
 from k_machine.dates import human_date
 from k_machine.models.training import save_trained_model, train_feature_model
@@ -39,6 +41,7 @@ from k_machine.runtime.sync import ensure_runtime_current
 from k_machine.slate.reporting import save_slate_report_bundle, slate_report_csv_bytes, slate_report_json_bytes
 from k_machine.slate.service import preview_daily_slate, project_daily_slate
 from k_machine.tuning.specs import (
+    compare_specs,
     default_model_params,
     delete_spec,
     list_saved_specs,
@@ -46,7 +49,9 @@ from k_machine.tuning.specs import (
     normalize_feature_selection,
     normalize_model_params,
     normalize_model_type,
+    normalize_tags,
     normalize_training_window,
+    promote_spec,
     rename_spec,
     save_active_spec,
     save_spec,
@@ -140,10 +145,14 @@ def create_app() -> Flask:
         selected_features: list[str],
         training_window: str,
         model_type: str,
+        decay_constant_days: float,
         spec_name: str,
         overwrite_existing: bool,
         load_spec_name: str,
         model_params: dict[str, object] | None = None,
+        notes: str | None = None,
+        rationale: str | None = None,
+        tags: list[str] | None = None,
     ) -> dict:
         model_params_by_type = {
             model_name: default_model_params(model_name)
@@ -154,10 +163,14 @@ def create_app() -> Flask:
             "selected_features": selected_features,
             "training_window": training_window,
             "model_type": model_type,
+            "decay_constant_days": float(decay_constant_days),
             "model_params_by_type": model_params_by_type,
             "spec_name": spec_name,
             "overwrite_existing": overwrite_existing,
             "load_spec_name": load_spec_name,
+            "notes": notes or "",
+            "rationale": rationale or "",
+            "tags_text": ", ".join(tags or []),
         }
 
     def parse_model_params_from_request(model_type: str) -> dict[str, object]:
@@ -167,6 +180,19 @@ def create_app() -> Flask:
             form_key = f"model_param__{model_type}__{field_name}"
             raw_params[field_name] = request.form.get(form_key, "")
         return normalize_model_params(model_type, raw_params)
+
+    def parse_decay_constant_from_request() -> float:
+        raw_value = request.form.get("decay_constant_days", "90").strip()
+        decay_constant_days = float(raw_value)
+        if decay_constant_days <= 0.0:
+            raise ValueError("Decay constant must be greater than 0.")
+        return decay_constant_days
+
+    def parse_experiment_metadata_from_request() -> tuple[str | None, str | None, list[str]]:
+        notes = request.form.get("notes", "").strip() or None
+        rationale = request.form.get("rationale", "").strip() or None
+        tags = normalize_tags(request.form.get("tags", ""))
+        return notes, rationale, tags
 
     def current_saved_specs() -> list[dict]:
         return list_saved_specs()
@@ -287,15 +313,24 @@ def create_app() -> Flask:
                 selected_features=active_spec.get("features", []),
                 training_window=active_spec.get("training_window", "all_available"),
                 model_type=active_model_type,
+                decay_constant_days=float(active_spec.get("decay_constant_days", 90.0)),
                 model_params=active_spec.get("model_params", {}),
                 spec_name="",
                 overwrite_existing=False,
                 load_spec_name=active_spec.get("name", "active"),
+                notes=active_spec.get("notes"),
+                rationale=active_spec.get("rationale"),
+                tags=active_spec.get("tags", []),
             ),
             "spec_manager_form": {
                 "rename_from": active_spec_name,
                 "rename_to": "",
             },
+            "spec_compare_form": {
+                "left_spec_name": active_spec_name,
+                "right_spec_name": "",
+            },
+            "spec_comparison": None,
             "leaderboard_result": None,
         }
 
@@ -849,6 +884,8 @@ def create_app() -> Flask:
             selected_features = normalize_feature_selection(request.form.getlist("features"))
             training_window = normalize_training_window(request.form.get("training_window"))
             model_type = normalize_model_type(request.form.get("model_type"))
+            decay_constant_days = parse_decay_constant_from_request()
+            notes, rationale, tags = parse_experiment_metadata_from_request()
             model_params = parse_model_params_from_request(model_type)
             named_spec = request.form.get("spec_name", "").strip()
             if named_spec.casefold() == "active":
@@ -862,15 +899,20 @@ def create_app() -> Flask:
                 selected_features=selected_features,
                 training_window=training_window,
                 model_type=model_type,
+                decay_constant_days=decay_constant_days,
                 model_params=model_params,
                 spec_name=named_spec,
                 overwrite_existing=overwrite_existing,
                 load_spec_name=request.form.get("load_spec_name", "active"),
+                notes=notes,
+                rationale=rationale,
+                tags=tags,
             )
             trained_model, metrics = train_feature_model(
                 starts=app_state.starts,
                 selected_features=selected_features,
                 training_cutoff=app_state.source_max_date,
+                decay_constant_days=decay_constant_days,
                 training_window=training_window,
                 model_type=model_type,
                 model_params=model_params,
@@ -893,7 +935,11 @@ def create_app() -> Flask:
                 training_window=training_window,
                 model_type=model_type,
                 model_params=model_params,
+                decay_constant_days=decay_constant_days,
                 metrics=metrics,
+                notes=notes,
+                rationale=rationale,
+                tags=tags,
             )
             if named_spec:
                 save_spec(
@@ -902,9 +948,12 @@ def create_app() -> Flask:
                     training_window=training_window,
                     model_type=model_type,
                     model_params=model_params,
+                    decay_constant_days=decay_constant_days,
                     overwrite=overwrite_existing,
                     metrics=metrics,
-                    notes="Saved from the model tuner.",
+                    notes=notes or "Saved from the model tuner.",
+                    rationale=rationale,
+                    tags=tags,
                 )
                 named_model_path, named_metadata_path = spec_model_artifact_paths(named_spec, model_type)
                 save_trained_model(
@@ -928,6 +977,8 @@ def create_app() -> Flask:
                 "features": selected_features,
                 "training_window": training_window,
                 "metrics": metrics,
+                "runtime_backend": model_runtime_backend(model_type),
+                "artifact_strategy": model_artifact_strategy(model_type),
             }
             app_state.active_spec_name = "active"
             context["saved_specs"] = current_saved_specs()
@@ -936,21 +987,33 @@ def create_app() -> Flask:
                 selected_features=selected_features,
                 training_window=training_window,
                 model_type=model_type,
+                decay_constant_days=decay_constant_days,
                 model_params=model_params,
                 spec_name="",
                 overwrite_existing=False,
                 load_spec_name=named_spec or "active",
+                notes=notes,
+                rationale=rationale,
+                tags=tags,
             )
             context["tuner_result"] = {
                 "features": selected_features,
                 "training_window": training_window,
                 "model_type": model_type,
                 "model_params": model_params,
+                "decay_constant_days": decay_constant_days,
+                "notes": notes,
+                "rationale": rationale,
+                "tags": tags,
                 "metrics": metrics,
             }
             context["tuner_message"] = (
-                "Model trained with the selected feature set and advanced settings, saved as the active spec, "
-                + (f"and persisted to '{named_spec}' as well." if named_spec else "and ready for prediction.")
+                "Experiment trained with the selected feature set, decay schedule, and advanced settings, saved as the active spec, "
+                + (
+                    f"and persisted to '{named_spec}' as a retained experiment as well."
+                    if named_spec
+                    else "and ready for prediction."
+                )
             )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
@@ -964,6 +1027,8 @@ def create_app() -> Flask:
             selected_features = normalize_feature_selection(request.form.getlist("features"))
             training_window = normalize_training_window(request.form.get("training_window"))
             model_type = normalize_model_type(request.form.get("model_type"))
+            decay_constant_days = parse_decay_constant_from_request()
+            notes, rationale, tags = parse_experiment_metadata_from_request()
             model_params = parse_model_params_from_request(model_type)
             spec_name = request.form.get("spec_name", "").strip()
             if spec_name.casefold() == "active":
@@ -973,10 +1038,14 @@ def create_app() -> Flask:
                 selected_features=selected_features,
                 training_window=training_window,
                 model_type=model_type,
+                decay_constant_days=decay_constant_days,
                 model_params=model_params,
                 spec_name=spec_name,
                 overwrite_existing=overwrite_existing,
                 load_spec_name=request.form.get("load_spec_name", "active"),
+                notes=notes,
+                rationale=rationale,
+                tags=tags,
             )
             active_spec = load_spec()
             active_metrics = (
@@ -985,6 +1054,7 @@ def create_app() -> Flask:
                 and active_spec.get("training_window", "all_available") == training_window
                 and active_spec.get("model_type", DEFAULT_MODEL_TYPE) == model_type
                 and active_spec.get("model_params", default_model_params(model_type)) == model_params
+                and float(active_spec.get("decay_constant_days", 90.0)) == decay_constant_days
                 else None
             )
             saved_path = save_spec(
@@ -993,9 +1063,12 @@ def create_app() -> Flask:
                 training_window=training_window,
                 model_type=model_type,
                 model_params=model_params,
+                decay_constant_days=decay_constant_days,
                 overwrite=overwrite_existing,
                 metrics=active_metrics,
-                notes="Saved from the model tuner.",
+                notes=notes or "Saved from the model tuner.",
+                rationale=rationale,
+                tags=tags,
             )
             copied_artifacts = False
             if active_metrics is not None:
@@ -1006,13 +1079,17 @@ def create_app() -> Flask:
                 selected_features=selected_features,
                 training_window=training_window,
                 model_type=model_type,
+                decay_constant_days=decay_constant_days,
                 model_params=model_params,
                 spec_name="",
                 overwrite_existing=False,
                 load_spec_name=saved_path.stem,
+                notes=notes,
+                rationale=rationale,
+                tags=tags,
             )
             context["tuner_message"] = (
-                f"Saved model spec to {saved_path.name}. "
+                f"Saved experiment spec to {saved_path.name}. "
                 + (
                     "A matching trained artifact was copied from the active spec, so it is immediately usable in predictions."
                     if copied_artifacts
@@ -1036,14 +1113,22 @@ def create_app() -> Flask:
                 selected_features=loaded_spec.get("features", []),
                 training_window=loaded_spec.get("training_window", "all_available"),
                 model_type=loaded_model_type,
+                decay_constant_days=float(loaded_spec.get("decay_constant_days", 90.0)),
                 model_params=loaded_spec.get("model_params", default_model_params(loaded_model_type)),
                 spec_name=spec_name if spec_name != "active" else "",
                 overwrite_existing=False,
                 load_spec_name=loaded_spec.get("name", spec_name),
+                notes=loaded_spec.get("notes"),
+                rationale=loaded_spec.get("rationale"),
+                tags=loaded_spec.get("tags", []),
             )
             context["spec_manager_form"] = {
                 "rename_from": loaded_spec.get("name", spec_name),
                 "rename_to": "",
+            }
+            context["spec_compare_form"] = {
+                "left_spec_name": loaded_spec.get("name", spec_name),
+                "right_spec_name": "",
             }
             context["tuner_message"] = f"Loaded model spec '{loaded_spec.get('name', spec_name)}'."
         except Exception as exc:  # noqa: BLE001
@@ -1066,14 +1151,22 @@ def create_app() -> Flask:
                 selected_features=renamed_spec.get("features", []),
                 training_window=renamed_spec.get("training_window", "all_available"),
                 model_type=renamed_model_type,
+                decay_constant_days=float(renamed_spec.get("decay_constant_days", 90.0)),
                 model_params=renamed_spec.get("model_params", default_model_params(renamed_model_type)),
                 spec_name=renamed_path.stem,
                 overwrite_existing=False,
                 load_spec_name=renamed_path.stem,
+                notes=renamed_spec.get("notes"),
+                rationale=renamed_spec.get("rationale"),
+                tags=renamed_spec.get("tags", []),
             )
             context["spec_manager_form"] = {
                 "rename_from": renamed_path.stem,
                 "rename_to": "",
+            }
+            context["spec_compare_form"] = {
+                "left_spec_name": renamed_path.stem,
+                "right_spec_name": "",
             }
             context["tuner_message"] = f"Renamed spec '{current_name}' to '{renamed_path.stem}'."
         except Exception as exc:  # noqa: BLE001
@@ -1089,6 +1182,59 @@ def create_app() -> Flask:
             context["saved_specs"] = current_saved_specs()
             context["saved_spec_lookup"] = saved_spec_lookup(context["saved_specs"])
             context["tuner_message"] = f"Deleted spec '{spec_name}'."
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_tuner(context)
+
+    @app.post("/model-tuner/compare")
+    def model_tuner_compare() -> str:
+        context = base_context()
+        try:
+            left_spec_name = request.form.get("left_spec_name", "").strip()
+            right_spec_name = request.form.get("right_spec_name", "").strip()
+            if not left_spec_name or not right_spec_name:
+                raise ValueError("Choose two saved specs to compare.")
+            if left_spec_name == right_spec_name:
+                raise ValueError("Choose two different saved specs to compare.")
+            context["spec_compare_form"] = {
+                "left_spec_name": left_spec_name,
+                "right_spec_name": right_spec_name,
+            }
+            context["spec_comparison"] = compare_specs(left_spec_name, right_spec_name)
+            context["tuner_message"] = f"Comparing '{left_spec_name}' against '{right_spec_name}'."
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_tuner(context)
+
+    @app.post("/model-tuner/promote")
+    def model_tuner_promote() -> str:
+        context = base_context()
+        try:
+            spec_name = request.form.get("promote_spec_name", "").strip()
+            promotion = promote_spec(spec_name)
+            active_spec = load_spec()
+            active_model_type = active_spec.get("model_type", DEFAULT_MODEL_TYPE)
+            active_model_path, active_metadata_path = spec_model_artifact_paths("active", active_model_type)
+            app_state.active_model, app_state.active_metadata = load_model_bundle(active_model_path, active_metadata_path)
+            app_state.active_spec_name = "active"
+            context["saved_specs"] = current_saved_specs()
+            context["saved_spec_lookup"] = saved_spec_lookup(context["saved_specs"])
+            context["tuner_form"] = build_tuner_form(
+                selected_features=active_spec.get("features", []),
+                training_window=active_spec.get("training_window", "all_available"),
+                model_type=active_model_type,
+                decay_constant_days=float(active_spec.get("decay_constant_days", 90.0)),
+                model_params=active_spec.get("model_params", default_model_params(active_model_type)),
+                spec_name="",
+                overwrite_existing=False,
+                load_spec_name=spec_name,
+                notes=active_spec.get("notes"),
+                rationale=active_spec.get("rationale"),
+                tags=active_spec.get("tags", []),
+            )
+            context["tuner_message"] = (
+                f"Promoted '{promotion['name']}' to the active spec without retraining."
+            )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_tuner(context)

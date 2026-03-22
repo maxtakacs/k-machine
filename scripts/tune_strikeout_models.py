@@ -54,9 +54,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--decay-days",
+        dest="decay_days",
         type=float,
-        default=90.0,
-        help="Exponential recency decay constant in days for training sample weights.",
+        action="append",
+        help="Exponential recency decay constant in days for training sample weights. Repeat to search multiple schedules.",
     )
     parser.add_argument(
         "--test-fraction",
@@ -106,6 +107,7 @@ def main() -> None:
     feature_pool = sorted(available_feature_names())
     model_types = args.model_types or [DEFAULT_MODEL_TYPE]
     subset_sizes = args.subset_sizes or [12, 20, 30]
+    decay_days = args.decay_days or [90.0]
 
     search = run_model_search(
         starts=starts,
@@ -114,7 +116,7 @@ def main() -> None:
         model_types=model_types,
         selected_features=feature_pool,
         subset_sizes=subset_sizes,
-        decay_constant_days=args.decay_days,
+        decay_constant_days=decay_days,
         test_fraction=args.test_fraction,
         cv_splits=args.cv_splits,
         max_feature_subsets=args.max_feature_subsets,
@@ -148,6 +150,7 @@ def main() -> None:
             training_window=args.training_window,
             model_type=str(search.best_result["model_type"]),
             model_params=dict(search.best_result["model_params"]),
+            decay_constant_days=float(search.best_result.get("decay_constant_days", 90.0)),
             overwrite=args.overwrite_spec,
             metrics=dict(search.best_result),
             notes="Saved from the model search workflow.",

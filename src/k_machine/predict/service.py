@@ -6,7 +6,13 @@ from pathlib import Path
 import joblib
 import pandas as pd
 
-from k_machine.config import BASELINE_FEATURES, LINEUP_MATCHUP_FEATURES
+from k_machine.config import (
+    BASELINE_FEATURES,
+    DEFAULT_MODEL_TYPE,
+    LINEUP_MATCHUP_FEATURES,
+    model_artifact_strategy,
+    model_runtime_backend,
+)
 from k_machine.features.baseline import build_prediction_feature_row, resolve_pitcher_name
 from k_machine.lineups.service import (
     LineupContext,
@@ -14,6 +20,12 @@ from k_machine.lineups.service import (
     build_matchup_lineup_context,
     lineup_feature_values,
 )
+from k_machine.models.h2o_backend import (
+    H2O_ARTIFACT_STRATEGY,
+    H2O_RUNTIME_BACKEND,
+    load_h2o_mojo_model,
+)
+from k_machine.models.training import predict_with_model
 
 
 def load_model_bundle(model_path: Path, metadata_path: Path) -> tuple[object, dict]:
@@ -23,8 +35,16 @@ def load_model_bundle(model_path: Path, metadata_path: Path) -> tuple[object, di
         )
     if not metadata_path.exists():
         raise FileNotFoundError(f"Model metadata not found at {metadata_path}.")
-    model = joblib.load(model_path)
     metadata = json.loads(metadata_path.read_text(encoding="ascii"))
+    model_type = str(metadata.get("model_type", DEFAULT_MODEL_TYPE))
+    runtime_backend = str(metadata.get("runtime_backend") or model_runtime_backend(model_type))
+    artifact_strategy = str(metadata.get("artifact_strategy") or model_artifact_strategy(model_type))
+    metadata["runtime_backend"] = runtime_backend
+    metadata["artifact_strategy"] = artifact_strategy
+    if runtime_backend == H2O_RUNTIME_BACKEND and artifact_strategy == H2O_ARTIFACT_STRATEGY:
+        model = load_h2o_mojo_model(model_path)
+    else:
+        model = joblib.load(model_path)
     return model, metadata
 
 
@@ -36,6 +56,8 @@ def predict_matchup(
     opponent_team: str,
     cutoff_date: pd.Timestamp,
     home_start: int,
+    pitcher_team: str | None = None,
+    pitcher_hand: str | None = None,
     lineup_context: LineupContext | None = None,
 ) -> dict:
     resolved_pitcher = resolve_pitcher_name(starts, pitcher)
@@ -45,14 +67,18 @@ def predict_matchup(
         (starts["player_name"] == resolved_pitcher)
         & (pd.to_datetime(starts["game_date"]) < pd.to_datetime(cutoff_date))
     ].sort_values("game_date")
-    pitcher_team = str(history.iloc[-1]["pitcher_team"]).upper() if not history.empty else None
+    resolved_pitcher_team = (
+        str(pitcher_team).upper()
+        if pitcher_team is not None
+        else (str(history.iloc[-1]["pitcher_team"]).upper() if not history.empty else None)
+    )
 
     resolved_lineup_context = lineup_context
-    if lineup_features_selected and resolved_lineup_context is None and pitcher_team is not None:
+    if lineup_features_selected and resolved_lineup_context is None and resolved_pitcher_team is not None:
         resolved_lineup_context = build_matchup_lineup_context(
             starts=starts,
             pitcher=resolved_pitcher,
-            pitcher_team=pitcher_team,
+            pitcher_team=resolved_pitcher_team,
             opponent_team=opponent_team,
             game_date=cutoff_date,
             home_start=bool(home_start),
@@ -67,14 +93,21 @@ def predict_matchup(
         opponent_team=opponent_team,
         cutoff_date=cutoff_date,
         home_start=home_start,
+        pitcher_hand=pitcher_hand,
         lineup_matchup_overrides=lineup_overrides,
     )
     feature_row = feature_row.loc[:, expected_features]
-    prediction = float(model.predict(feature_row)[0])
+    prediction = float(
+        predict_with_model(
+            model=model,
+            model_type=str(metadata.get("model_type", DEFAULT_MODEL_TYPE)),
+            features=feature_row,
+        )[0]
+    )
     lineup_values = lineup_feature_values(feature_row.to_dict(orient="records")[0])
     return {
         "pitcher": resolved_pitcher,
-        "pitcher_team": pitcher_team,
+        "pitcher_team": resolved_pitcher_team,
         "opponent_team": opponent_team.upper(),
         "cutoff_date": cutoff_date.strftime("%Y-%m-%d"),
         "home_start": bool(home_start),

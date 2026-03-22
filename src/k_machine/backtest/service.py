@@ -315,6 +315,16 @@ def run_historical_backtest(
                     opponent_team=str(candidate_series["batting_team"]),
                     cutoff_date=cutoff_date,
                     home_start=1 if bool(candidate_series["home_start"]) else 0,
+                    pitcher_team=(
+                        str(candidate_series["pitcher_team"])
+                        if pd.notna(candidate_series.get("pitcher_team"))
+                        else None
+                    ),
+                    pitcher_hand=(
+                        str(candidate_series["p_throws"])
+                        if pd.notna(candidate_series.get("p_throws"))
+                        else None
+                    ),
                 )
                 if compare_to_line and line_context is not None:
                     line_comparison = line_context_to_comparison(

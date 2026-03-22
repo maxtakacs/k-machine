@@ -9,6 +9,7 @@ import pandas as pd
 import requests
 
 from k_machine.config import LINEUP_CACHE_PATH, LINEUP_MATCHUP_FEATURES, RAW_DATA_DIR
+from k_machine.data.io import read_parquet_quietly
 from k_machine.features.baseline import resolve_pitcher_name
 from k_machine.lineups.cache import find_cached_lineup, persist_lineup_snapshot
 
@@ -118,7 +119,7 @@ def _load_cached_statcast_window(start_date: pd.Timestamp, end_date: pd.Timestam
         if not path.exists():
             continue
         try:
-            frame = pd.read_parquet(
+            frame = read_parquet_quietly(
                 path,
                 columns=[
                     "game_date",
