@@ -150,7 +150,7 @@ Completion criteria:
   `scripts/validate_opponent_features.py` now writes `outputs/opponent_feature_validation.json`, using an ablation-safe comparison between a saved-spec anchor and a candidate opponent-feature package across overall, home/away, handedness, location-by-hand, season-segment, and readiness slices. The current `last10_extensions` report compares a 68-feature ablated baseline to the promoted 78-feature default and improves holdout from `MAE 1.8132 / RMSE 2.2911` to `MAE 1.8111 / RMSE 2.2891`.
 - [x] Rerun the tuner and search workflow with the richer opponent feature pool and compare promoted specs against the current tuned HistGB default.
   Implementation:
-  `scripts/search_opponent_feature_candidates.py` now reruns a targeted saved-spec search around the tuned HistGB default and writes `outputs/opponent_feature_candidate_search.json`. The promoted artifacts now back both `feature_specs/active.json` and `feature_specs/opening-day-hgb-tuned.json` with a 78-feature HistGB mix that adds last-10 CSW and first-pitch-strike features on top of the prior targeted package, improving holdout to `MAE 1.8111 / RMSE 2.2891`. The latest rerun keeps that 78-feature default on top of the local candidate leaderboard while the 90-feature expanded pools regress to `MAE 1.8228 / RMSE 2.3137`.
+  `scripts/search_opponent_feature_candidates.py` now reruns a targeted saved-spec search around the tuned HistGB default and writes `outputs/opponent_feature_candidate_search.json`. This phase initially promoted a 78-feature HistGB mix that added last-10 CSW and first-pitch-strike features on top of the prior targeted package, improving holdout to `MAE 1.8111 / RMSE 2.2891`. Phase 2 step 8 later removed the pitcher-vs-opponent subgroup after a larger-corpus ablation, leaving the current active/default HistGB spec at 70 features while preserving the richer opponent windows introduced here.
 
 Completion criteria:
 
@@ -215,11 +215,21 @@ Completion criteria:
 
 ### 7. [Next][Recommended] Market-oriented probability and calibration layer
 
-- [ ] Add a probability output layer that converts point forecasts into probabilities of clearing common strikeout lines.
-- [ ] Evaluate calibration for over/under markets using archived or backtested line data.
-- [ ] Add fair-odds and expected-value calculations for common book pricing.
-- [ ] Track realized edge by spec in archived prediction summaries using the single saved line chosen at first pull/import time.
-- [ ] Expose market-specific metrics in training and backtest reports so profitable behavior can be optimized directly rather than inferred from MAE alone.
+- [x] Add a probability output layer that converts point forecasts into probabilities of clearing common strikeout lines.
+  Implementation:
+  `src/k_machine/odds/market.py` now converts point forecasts into Poisson-based over/under probabilities, fair prices, and common-line probability tables. `predict_matchup(...)` now returns `common_line_probabilities`, and line comparisons now include line-clear probabilities alongside the existing edge call.
+- [x] Evaluate calibration for over/under markets using archived or backtested line data.
+  Implementation:
+  Archive, backtest, and holdout-line evaluation now route through the shared market summarizer, which records Brier score, log loss, over-rate calibration buckets, and positive-EV recommendation results whenever saved line data exists. The current local line stores are still empty, so the new calibration fields are structurally present but local real-data coverage remains `0` until lines are imported or harvested.
+- [x] Add fair-odds and expected-value calculations for common book pricing.
+  Implementation:
+  Line comparisons now include best-market implied probabilities, fair over/under American prices, and per-side expected value using the saved line and saved bookmaker prices for that matchup.
+- [x] Track realized edge by spec in archived prediction summaries using the single saved line chosen at first pull/import time.
+  Implementation:
+  Archive and backtest rows now persist realized edge, over/under probabilities, positive-EV recommendation state, recommendation outcome, and recommendation ROI derived from the single saved selected line for each matchup.
+- [x] Expose market-specific metrics in training and backtest reports so profitable behavior can be optimized directly rather than inferred from MAE alone.
+  Implementation:
+  Training holdout ATS payloads now include a `market` section, while archive/backtest summaries and exports now expose market rows, calibration rows, Brier score, log loss, positive-EV counts, average EV, recommended-bet ROI, and calibration buckets.
 
 Completion criteria:
 
@@ -230,16 +240,30 @@ Completion criteria:
 
 ### 8. [Plan] Validate pitcher-versus-opponent features on the larger corpus
 
-- [ ] Run ablation testing with and without pitcher-vs-team features.
-- [ ] Break out gains or losses by repeat-division matchups, elite starters, and small-sample opponents.
-- [ ] Decide whether some pitcher-vs-team features should be demoted, regularized, or replaced by shrinkage-based variants.
+- [x] Run ablation testing with and without pitcher-vs-team features.
+  Implementation:
+  `scripts/validate_pitcher_vs_opponent_features.py` now writes `outputs/pitcher_vs_opponent_feature_validation.json`, comparing four packages on the full 2023-2025 regular-season corpus: no pitcher-vs-opponent features, counts-and-recency only, the raw average package, and a shrinkage-replacement package.
+- [x] Break out gains or losses by repeat-division matchups, elite starters, and small-sample opponents.
+  Implementation:
+  The new validation report now slices every non-reference package against the prior raw package across repeat-division vs cross-division matchups, elite vs non-elite starters using the top-quartile `pitcher_k_rate_last_10` threshold, small-sample opponent history (`< 2` prior starts in the last 730 days), and exact prior-start buckets.
+- [x] Decide whether some pitcher-vs-team features should be demoted, regularized, or replaced by shrinkage-based variants.
+  Implementation:
+  On the current holdout, the 70-feature `no_pitcher_vs_opponent` package wins at `MAE 1.8076 / RMSE 2.2842`, ahead of `counts_and_recency_only` (`1.8086 / 2.2855`), the prior raw package (`1.8111 / 2.2891`), and the shrinkage replacement (`1.8115 / 2.2867`). The active/default HistGB artifacts in `feature_specs/active.json` and the paired active model metadata were refreshed to remove the entire pitcher-vs-opponent package. The shrinkage features remain in the catalog as unpromoted diagnostics for later reuse, and a later step-8A experiment reused the same saved-spec slot for a separate handedness-track candidate.
 
 ### 8A. [Recommended] Handedness and lineup-composition feature validation
 
-- [ ] Add pitcher-vs-right-handed-batter and pitcher-vs-left-handed-batter strikeout-rate features to the training and prediction feature builders.
-- [ ] Add lineup handedness composition features such as projected left-handed batter share, right-handed batter share, and handedness-specific lineup strikeout tendency.
-- [ ] Evaluate grouped matchup features that combine opponent home/away splits, opponent RHP/LHP splits, pitcher RHH/LHH strikeout splits, and lineup handedness percentages.
-- [ ] Save ablation and slice reports showing whether these handedness-focused features improve overall MAE, handedness-specific error, and live-like backtest performance.
+- [x] Add pitcher-vs-right-handed-batter and pitcher-vs-left-handed-batter strikeout-rate features to the training and prediction feature builders.
+  Implementation:
+  `src/k_machine/data/corpus.py`, `src/k_machine/features/baseline.py`, and `src/k_machine/lineups/service.py` now carry pitcher-vs-LHH/RHH source columns through the corpus build, rolling feature augmentation, and live prediction path, exposing `pitcher_k_rate_vs_lhh_last_5`, `pitcher_k_rate_vs_rhh_last_5`, `pitcher_pas_vs_lhh_last_5`, and `pitcher_pas_vs_rhh_last_5` in both historical training rows and runtime feature snapshots.
+- [x] Add lineup handedness composition features such as projected left-handed batter share, right-handed batter share, and handedness-specific lineup strikeout tendency.
+  Implementation:
+  The lineup feature builders now add `lineup_lefty_share`, `lineup_righty_share`, pitcher-hand history counts, and handedness-specific batter strikeout tendency features over 365-day and 730-day windows for both historical and live lineup contexts.
+- [x] Evaluate grouped matchup features that combine opponent home/away splits, opponent RHP/LHP splits, pitcher RHH/LHH strikeout splits, and lineup handedness percentages.
+  Implementation:
+  The handedness track now includes grouped matchup features such as `opp_location_k_rate_vs_hand` and `matchup_weighted_pitcher_k_rate_last_5`, and `scripts/validate_handedness_feature_track.py` compares four HistGB packages plus a cross-model sweep over `hist_gradient_boosting_poisson`, `extra_trees`, `random_forest`, `poisson_glm`, and `h2o_automl`.
+- [x] Save ablation and slice reports showing whether these handedness-focused features improve overall MAE, handedness-specific error, and live-like backtest performance.
+  Implementation:
+  `scripts/validate_handedness_feature_track.py` writes `outputs/handedness_feature_validation.json`, including overall package metrics plus slice reports by pitcher hand, lineup handedness bucket, lineup hand-history availability, and weighted pitcher-hand readiness. The winning holdout candidate is the 86-feature `full_handedness_track` HistGB package at `MAE 1.7920 / RMSE 2.2659 / R² 0.1631`, but a live-like replay from `2025-09-01` through `2025-09-28` kept the active/default spec in place after it beat the saved candidate `MAE 1.7478 vs 2.0023`, `RMSE 2.1989 vs 2.4494`, and `bucket_accuracy 0.3481 vs 0.3112`.
 
 Completion criteria:
 
@@ -272,10 +296,18 @@ Completion criteria:
 
 ### 13. [Recommended] Add pitcher workload and leash proxies
 
-- [ ] Add rolling strikeouts-per-inning and innings-pitched-per-start features.
-- [ ] Add rolling innings, pitch ceiling, removal timing, and recent workload stress indicators.
-- [ ] Estimate “manager leash” or expected outing length from recent usage and game context.
-- [ ] Test whether leash-aware features improve strikeout forecasts for mid-tier starters more than ace starters.
+- [x] Add rolling strikeouts-per-inning and innings-pitched-per-start features.
+  Implementation:
+  `src/k_machine/data/corpus.py` now derives `outs_recorded`, `innings_pitched`, and `strikeouts_per_inning` from the pitch-level starter outing, while `src/k_machine/features/baseline.py` turns those into rolling workload features such as `pitcher_innings_pitched_last_5` and `pitcher_strikeouts_per_inning_last_5` for both historical and live prediction paths.
+- [x] Add rolling innings, pitch ceiling, removal timing, and recent workload stress indicators.
+  Implementation:
+  The step-13 workload track also adds `pitcher_pitches_per_inning_last_5`, `pitcher_pitches_per_batter_last_5`, `pitcher_last_inning_reached_last_5`, `pitcher_max_pitches_last_5`, `pitcher_removed_mid_inning_rate_last_5`, and `pitcher_workload_stress_last_3`, with source outing columns derived from the starter corpus rebuild.
+- [x] Estimate “manager leash” or expected outing length from recent usage and game context.
+  Implementation:
+  `src/k_machine/features/baseline.py` now computes `pitcher_expected_outs_last_5`, a pregame heuristic based on recent innings, pitch average, pitch ceiling, recent rest, mid-inning removals, and current home/away context.
+- [x] Test whether leash-aware features improve strikeout forecasts for mid-tier starters more than ace starters.
+  Implementation:
+  `scripts/validate_workload_leash_features.py` now writes `outputs/workload_leash_feature_validation.json`, comparing the active 70-feature HistGB default against `workload_efficiency_only`, `leash_context_only`, and the full 79-feature workload track. None of the workload packages beat the current default on the main holdout: baseline stays best at `MAE 1.8076 / RMSE 2.2842`, while the full workload track slips to `MAE 1.8109 / RMSE 2.2879`. The mid-tier-vs-ace slice shows the leash-only package is slightly less harmful for mid-tier starters than for aces, but it still regresses both groups (`mid_tier MAE -0.0028`, `ace MAE -0.0054` versus baseline), so the features remain implemented but unpromoted.
 
 ## Phase 3: User-Facing Analysis And Workflow Enhancements
 

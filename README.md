@@ -2,8 +2,8 @@
 
 Local MLB starting pitcher strikeout prediction system built around `pybaseball`, local tabular ML models, and a Flask UI.
 
-The current UI uses a darker greyscale brutalist frontend with a full app-wide redesign across the
-workbench, slate board, model tuner, and ATS leaderboard.
+The current UI uses a darker graphite, futuristic-minimal frontend with a full app-wide redesign across
+the workbench, slate board, model tuner, archive, backtests, and ATS leaderboard.
 
 Local runtime data, generated screenshots, Playwright session files, and most model-output artifacts are
 kept out of Git through the repository ignore rules so the workspace stays pushable without deleting local caches.
@@ -28,6 +28,7 @@ It currently supports:
 - running broader feature-subset and hyperparameter searches from the CLI
 - using confirmed or saved lineups automatically for any spec when lineup data exists
 - comparing projections to strikeout betting lines
+- converting point forecasts into Poisson-based line-clear probabilities, fair prices, and EV summaries
 - caching live betting lines locally for reuse
 - computing ATS-style model evaluation metrics when historical lines exist in the local cache
 
@@ -133,20 +134,34 @@ Current retained H2O experiment:
 - saved spec: [feature_specs/h2o-automl-initial.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/h2o-automl-initial.json)
 - artifact: [models/specs/h2o-automl-initial.mojo.zip](/Users/maxxe/VSCode/Projects/k-machine/models/specs/h2o-automl-initial.mojo.zip)
 - report: [outputs/h2o_automl_step6a.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/h2o_automl_step6a.json)
-- configuration: `last_2_months`, `78` features, `max_models = 1`, `max_runtime_secs = 120`, `include_algos = GBM`
+- configuration: `last_2_months`, `78` features at training time, `max_models = 1`, `max_runtime_secs = 120`, `include_algos = GBM`
 - current metrics: holdout `MAE 1.9588 / RMSE 2.4347 / R² 0.0923`, walk-forward `MAE 1.8661 / RMSE 2.3437 / R² 0.0974`
 - status: retained for future ATS review, not promoted over the active HistGB default
 
 The current default saved model is [baseline_hgb.metadata.json](/Users/maxxe/VSCode/Projects/k-machine/models/baseline_hgb.metadata.json), which is a tuned `HistGradientBoostingRegressor` with Poisson loss.
 
+Phase 2 step 8 demoted the pitcher-vs-opponent package from the active default after the larger-corpus ablation showed that the model scores better without those matchup-history features.
+
+Phase 2 step 8A added a separate handedness-focused validation track. The best overall candidate in that sweep is the saved
+86-feature HistGB spec [feature_specs/opening-day-hgb-tuned.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/opening-day-hgb-tuned.json),
+which improved the main holdout to `MAE 1.7920 / RMSE 2.2659 / R² 0.1631` and the walk-forward summary to
+`MAE 1.8108 / RMSE 2.2646 / R² 0.1712`, but it was not promoted because a live-like
+`2025-09-01` through `2025-09-28` backtest regressed materially against the active spec (`MAE 2.0023` vs `1.7478`).
+
+Phase 2 step 13 now also has an explicit workload/leash feature track. The 79-feature full package and both narrower
+variants all regressed against the active 70-feature default on the main holdout, so those features remain available
+in the catalog and prediction path but are not part of the promoted default. The saved validation report shows only
+tiny positive permutation importance for the best workload signals (`pitcher_innings_pitched_last_5`,
+`pitcher_pitches_per_batter_last_5`, and `pitcher_expected_outs_last_5`) and no overall MAE gain.
+
 Current saved default metrics:
 
-- Holdout MAE: `1.8111`
-- Holdout RMSE: `2.2891`
-- Holdout R²: `0.1459`
-- Walk-forward MAE: `1.8277`
-- Walk-forward RMSE: `2.2883`
-- Walk-forward R²: `0.1538`
+- Holdout MAE: `1.8076`
+- Holdout RMSE: `2.2842`
+- Holdout R²: `0.1495`
+- Walk-forward MAE: `1.8203`
+- Walk-forward RMSE: `2.2790`
+- Walk-forward R²: `0.1606`
 - Walk-forward splits: `4`
 - train rows: `11,644`
 - test rows: `2,934`
@@ -193,8 +208,8 @@ The local Flask app currently includes:
 - shared styling for tuner controls, saved-spec actions, and select menus
 - a bundled local favicon so browser sessions do not throw missing-icon errors
 - a top navigation bar shared across pages
-- a fully redesigned darker greyscale brutalist frontend system with high-contrast cards,
-  condensed display typography, mono telemetry labels, and a unified visual language across every page
+- a fully redesigned darker graphite frontend system with rounded glass-like surfaces,
+  restrained highlights, modern sans typography, mono telemetry labels, and a unified visual language across every page
 
 ### Historical backtests
 
@@ -215,6 +230,7 @@ The project now also includes a durable prediction archive that:
 - writes UI and CLI single-matchup and slate prediction rows automatically into `data/predictions/prediction_archive.json`
 - stores request timestamps, matchup inputs, saved-spec metadata, feature snapshots, lineup context, and saved line context
 - revisits archived rows against the local starter table and selected-line store to attach actual strikeouts, prediction error, ATS outcome, and realized edge
+- tracks line-clear probabilities, fair prices, expected value, positive-EV recommendation state, and recommendation ROI when saved line context exists
 - exposes a dedicated Archive page for filtering by date, pitcher, team, or spec
 - supports saved JSON and CSV review bundles under `outputs/prediction_reviews/`
 
@@ -237,6 +253,8 @@ The model tuner currently supports:
 - one-click promotion of a trained saved spec back to active without retraining
 - keeping non-promoted saved experiments on the leaderboard when they are still worth tracking for future ATS review
 - notes, rationale, and tag metadata on saved experiments
+- a compact feature-impact summary card near the top of the page, powered by the saved active-spec ranking report
+- a one-click refresh action that reruns `scripts/strikeout_feature_analysis.py` for the active spec and refreshes that summary
 - managing all saved specs from the bottom of the page
 - renaming and deleting saved specs
 
@@ -253,12 +271,16 @@ The betting-line workflow currently supports:
 - historical line import through `scripts/import_historical_lines.py`
 - paid historical backfill wiring for The Odds API through `scripts/pull_strikeout_lines.py`
 - ATS-style grading against the saved selected-line store
+- Poisson-based over/under probabilities for common strikeout lines and saved matchup lines
+- fair over/under American odds and expected-value calculations against saved bookmaker prices
+- calibration summaries with Brier score, log loss, over-rate buckets, and positive-EV recommendation tracking in archive/backtest summaries
 - an ATS leaderboard page with all-time, 30-day, 7-day, and 1-day windows for every saved spec
 
 Important limitation:
 
 - The system still does not ship with a historical strikeout-line archive.
 - ATS coverage for older games still depends on imported or previously saved historical lines.
+- The current local line stores are empty, so the new calibration and EV summary fields will stay unpopulated until strikeout lines are imported or harvested.
 
 ## Codebase Layout
 
@@ -295,6 +317,8 @@ Important limitation:
   - trains one selected model type
 - `scripts/compare_models.py`
   - benchmarks the supported models on the current starter table
+- `scripts/strikeout_feature_analysis.py`
+  - writes a per-feature and per-group impact ranking report for the current saved spec
 - `scripts/tune_strikeout_models.py`
   - runs a broader search across ranked feature subsets and model-specific hyperparameter grids
 - `scripts/predict_start.py`
@@ -454,6 +478,31 @@ metrics, holdout metrics, and the winning decay schedule for each candidate. Add
 the winning model artifact, and `--save-spec my-search-winner` to save the winning model, feature subset,
 decay setting, and hyperparameters as a named spec.
 
+The broader CLI tuning flow now also supports an extensive staged mode:
+
+- `--search-mode extensive` builds or reuses a shared feature-impact report
+- `--feature-impact-report path/to/report.json` reuses an existing feature ranking instead of recomputing it
+- `--screened-subsets-report path/to/report.json` reuses a previously screened subset pool
+- `--walk-forward-finalists N` limits the expensive walk-forward stage to the top holdout/CV finalists
+
+You can generate the shared ranking report directly with:
+
+```bash
+python scripts/strikeout_feature_analysis.py --spec-name active
+```
+
+That writes:
+
+- `outputs/extensive_feature_impact_report.json`
+- `outputs/extensive_feature_impact_report.csv`
+
+Latest completed feature-impact pass on the active spec:
+
+- strongest group: `Pitcher Recent Form`
+- next-most useful groups: `Pitcher Skill`, then `Game Context`
+- weakest individual group tracks: `Opponent Trends` and `Lineup Matchup`
+- top individual features: `pitcher_strikeouts_last_10`, `pitcher_strikeouts_last_5`, `pitcher_strikeouts_last_3`, `pitcher_k_rate_last_10`, `pitcher_pitches_last_5`
+
 Additional runtime behavior:
 
 - local parquet loads now suppress low-signal PyArrow CPU-probe stderr noise that can appear in restricted runtimes
@@ -565,12 +614,18 @@ python scripts/pull_strikeout_lines.py --start-date 2024-03-30 --end-date 2025-0
   - `outputs/starter_game_table.parquet`
 - current active model spec:
   - [feature_specs/active.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/active.json)
-- current tuned default spec:
+- retained step-8A handedness candidate spec:
   - [feature_specs/opening-day-hgb-tuned.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/opening-day-hgb-tuned.json)
 - opponent feature validation report:
   - [outputs/opponent_feature_validation.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/opponent_feature_validation.json)
 - opponent candidate search report:
   - [outputs/opponent_feature_candidate_search.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/opponent_feature_candidate_search.json)
+- pitcher-vs-opponent validation report:
+  - [outputs/pitcher_vs_opponent_feature_validation.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/pitcher_vs_opponent_feature_validation.json)
+- handedness and lineup-composition validation report:
+  - [outputs/handedness_feature_validation.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/handedness_feature_validation.json)
+- workload and leash validation report:
+  - [outputs/workload_leash_feature_validation.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/workload_leash_feature_validation.json)
 - named spec artifacts:
   - `models/specs/*.joblib`
   - `models/specs/*.metadata.json`
@@ -582,7 +637,9 @@ python scripts/pull_strikeout_lines.py --start-date 2024-03-30 --end-date 2025-0
 - HistGB Poisson:
   - `models/baseline_hgb.joblib`
   - [models/baseline_hgb.metadata.json](/Users/maxxe/VSCode/Projects/k-machine/models/baseline_hgb.metadata.json)
-  - the promoted default now uses a 78-feature opponent-aware mix, adding last-10 CSW and first-pitch-strike context on top of the prior targeted package, with current holdout metrics of `MAE 1.8111`, `RMSE 2.2891`, and `R^2 0.1459`
+  - the promoted default now uses a 70-feature HistGB mix with the richer opponent windows from phase 1 but without the pitcher-vs-opponent package, posting `MAE 1.8076`, `RMSE 2.2842`, and `R^2 0.1495` on the current holdout
+  - the retained step-8A handedness candidate is [feature_specs/opening-day-hgb-tuned.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/opening-day-hgb-tuned.json), which won the all-model holdout sweep but stayed unpromoted after losing the recent live-like backtest window to the active spec
+  - the step-13 workload/leash candidates were evaluated but not retained as saved specs because the best variant still regressed to `MAE 1.8108 / RMSE 2.2871+` on the main holdout
 - Extra Trees:
   - `models/extra_trees.joblib`
   - [models/extra_trees.metadata.json](/Users/maxxe/VSCode/Projects/k-machine/models/extra_trees.metadata.json)

@@ -4,26 +4,82 @@
 
 {% block body %}
 <main class="page-shell single-column">
-  <section class="hero-panel compact-hero">
-    <p class="eyebrow">Specs</p>
-    <h1>Model Tuner</h1>
-    <p class="hero-copy">
-      Configure an experiment, evaluate it on holdout and walk-forward splits, and keep ranked saved specs ready for prediction and promotion.
-    </p>
-    <div class="meta-strip">
-      <div>
-        <span class="meta-label">Active spec</span>
-        <strong>{{ tuner_form.load_spec_name }}</strong>
+  <section class="tuner-overview-grid">
+    <section class="hero-panel compact-hero">
+      <p class="eyebrow">Specs</p>
+      <h1>Model Tuner</h1>
+      <p class="hero-copy">
+        Configure an experiment, evaluate it on holdout and walk-forward splits, and keep ranked saved specs ready for prediction and promotion.
+      </p>
+      <div class="meta-strip">
+        <div>
+          <span class="meta-label">Active spec</span>
+          <strong>{{ tuner_form.load_spec_name }}</strong>
+        </div>
+        <div>
+          <span class="meta-label">Latest local data</span>
+          <strong>{{ source_max_date|human_date }}</strong>
+        </div>
+        <div>
+          <span class="meta-label">Primary ranking</span>
+          <strong>Walk-forward MAE</strong>
+        </div>
       </div>
-      <div>
-        <span class="meta-label">Latest local data</span>
-        <strong>{{ source_max_date|human_date }}</strong>
+    </section>
+
+    <aside class="result-card feature-impact-card">
+      <div class="feature-impact-header">
+        <div>
+          <p class="result-label">Feature Impact Peek</p>
+          <h2>Single-game signal.</h2>
+        </div>
+        {% if feature_impact_snapshot %}
+        <p class="feature-impact-timestamp">Updated {{ feature_impact_snapshot.generated_at }}</p>
+        {% endif %}
       </div>
-      <div>
-        <span class="meta-label">Primary ranking</span>
-        <strong>Walk-forward MAE</strong>
+
+      {% if feature_impact_snapshot %}
+      <div class="feature-impact-meta">
+        <p><span>Spec</span>{{ feature_impact_snapshot.spec_name }}</p>
+        <p><span>Features</span>{{ feature_impact_snapshot.feature_count }}</p>
+        <p><span>Holdout MAE</span>{{ "%.3f"|format(feature_impact_snapshot.baseline_holdout_mae) if feature_impact_snapshot.baseline_holdout_mae is not none else "n/a" }}</p>
+        <p><span>Holdout RMSE</span>{{ "%.3f"|format(feature_impact_snapshot.baseline_holdout_rmse) if feature_impact_snapshot.baseline_holdout_rmse is not none else "n/a" }}</p>
       </div>
-    </div>
+
+      <div class="feature-impact-columns">
+        <article>
+          <p class="summary-label">Top Features</p>
+          <ul class="feature-impact-list">
+            {% for feature_row in feature_impact_snapshot.top_features %}
+            <li>
+              <strong>{{ feature_row.feature }}</strong>
+              <span>{{ feature_row.group }}</span>
+            </li>
+            {% endfor %}
+          </ul>
+        </article>
+        <article>
+          <p class="summary-label">Top Groups</p>
+          <ul class="feature-impact-list">
+            {% for group_row in feature_impact_snapshot.top_groups %}
+            <li>
+              <strong>{{ group_row.group }}</strong>
+              <span>Avg blended rank {{ "%.2f"|format(group_row.avg_blended_rank) }}</span>
+            </li>
+            {% endfor %}
+          </ul>
+        </article>
+      </div>
+      {% else %}
+      <p class="block-copy">
+        No feature-impact report is saved yet. Run the refresh action below to generate the same active-spec report used for the latest feature ranking pass.
+      </p>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('model_tuner_refresh_feature_impact') }}" class="feature-impact-refresh-form" data-feature-impact-refresh-form>
+        <button class="secondary-button" type="submit" data-feature-impact-refresh-button>Rerun Feature Impact</button>
+      </form>
+    </aside>
   </section>
 
   <section class="app-panel wide-panel">

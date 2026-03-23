@@ -64,14 +64,6 @@
     "pitcher_strikeouts_last_10",
     "pitcher_strikeouts_last_3",
     "pitcher_strikeouts_last_5",
-    "pitcher_vs_opp_avg_k_rate_last_365d",
-    "pitcher_vs_opp_avg_k_rate_last_730d",
-    "pitcher_vs_opp_avg_strikeouts_last_365d",
-    "pitcher_vs_opp_avg_strikeouts_last_730d",
-    "pitcher_vs_opp_days_since_last",
-    "pitcher_vs_opp_prev_strikeouts",
-    "pitcher_vs_opp_starts_last_365d",
-    "pitcher_vs_opp_starts_last_730d",
     "pitcher_whiff_rate_last_5",
     "pitcher_zone_rate_last_5",
     "prev_start_strikeouts",
@@ -88,7 +80,23 @@
     "opp_csw_rate_last_10",
     "opp_first_pitch_strike_rate_last_10",
     "opp_csw_rate_vs_hand_last_10",
-    "opp_first_pitch_strike_rate_vs_hand_last_10"
+    "opp_first_pitch_strike_rate_vs_hand_last_10",
+    "pitcher_k_rate_vs_lhh_last_5",
+    "pitcher_k_rate_vs_rhh_last_5",
+    "pitcher_pas_vs_lhh_last_5",
+    "pitcher_pas_vs_rhh_last_5",
+    "lineup_lefty_share",
+    "lineup_righty_share",
+    "lineup_batters_with_pitcher_hand_history_last_365d",
+    "lineup_batters_with_pitcher_hand_history_last_730d",
+    "lineup_avg_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_avg_batter_k_rate_vs_pitcher_hand_last_730d",
+    "lineup_lefty_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_lefty_batter_k_rate_vs_pitcher_hand_last_730d",
+    "lineup_righty_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_righty_batter_k_rate_vs_pitcher_hand_last_730d",
+    "opp_location_k_rate_vs_hand",
+    "matchup_weighted_pitcher_k_rate_last_5"
   ],
   "training_window": "all_available",
   "metrics": {
@@ -106,20 +114,20 @@
     "split_date": "2025-06-08",
     "train_rows": 11644.0,
     "test_rows": 2934.0,
-    "mae": 1.8111197951442046,
-    "rmse": 2.2890660672536796,
-    "r2": 0.14588129836633534,
+    "mae": 1.7920149629051385,
+    "rmse": 2.2658995884075996,
+    "r2": 0.16308202175352948,
     "baseline_mae": 1.9739196480360208,
     "decay_constant_days": 90.0,
     "source_max_date": "2025-09-28",
-    "feature_count": 78.0,
+    "feature_count": 86.0,
     "test_fraction": 0.2,
     "walk_forward": {
       "enabled": true,
       "split_count": 4,
-      "mae": 1.8276858736573451,
-      "rmse": 2.2883412895770268,
-      "r2": 0.15377594357172839,
+      "mae": 1.8107693677047334,
+      "rmse": 2.26455980654516,
+      "r2": 0.17120666420432762,
       "folds": [
         {
           "fold_index": 1,
@@ -128,9 +136,9 @@
           "train_end_date": "2023-07-21",
           "valid_start_date": "2023-07-21",
           "valid_end_date": "2024-05-03",
-          "mae": 1.8230771716459229,
-          "rmse": 2.2915171715671736,
-          "r2": 0.15267230341769622
+          "mae": 1.7883470904545848,
+          "rmse": 2.2441843382411135,
+          "r2": 0.1873150357854404
         },
         {
           "fold_index": 2,
@@ -139,9 +147,9 @@
           "train_end_date": "2024-05-03",
           "valid_start_date": "2024-05-03",
           "valid_end_date": "2024-08-24",
-          "mae": 1.866685897541594,
-          "rmse": 2.3159541816057723,
-          "r2": 0.15368674510360048
+          "mae": 1.8453710410368729,
+          "rmse": 2.289322289122358,
+          "r2": 0.1730388831296028
         },
         {
           "fold_index": 3,
@@ -150,9 +158,9 @@
           "train_end_date": "2024-08-24",
           "valid_start_date": "2024-08-24",
           "valid_end_date": "2025-06-08",
-          "mae": 1.8035613371863362,
-          "rmse": 2.2536640829603782,
-          "r2": 0.16573961332028064
+          "mae": 1.8034780701773259,
+          "rmse": 2.2461603291802725,
+          "r2": 0.1712858372253997
         },
         {
           "fold_index": 4,
@@ -161,9 +169,9 @@
           "train_end_date": "2025-06-08",
           "valid_start_date": "2025-06-08",
           "valid_end_date": "2025-09-28",
-          "mae": 1.8174190882555272,
-          "rmse": 2.292229722174783,
-          "r2": 0.1430051124453362
+          "mae": 1.80588126915015,
+          "rmse": 2.2785722696368964,
+          "r2": 0.15318690067686758
         }
       ]
     },
@@ -200,7 +208,30 @@
           "pushes": 0,
           "win_rate": null
         }
+      },
+      "market": {
+        "market_rows": 0,
+        "calibration_rows": 0,
+        "brier_score": null,
+        "log_loss": null,
+        "avg_over_probability": null,
+        "actual_over_rate": null,
+        "positive_ev_rows": 0,
+        "avg_over_ev": null,
+        "avg_under_ev": null,
+        "recommended_bets": 0,
+        "recommended_pending": 0,
+        "recommended_wins": 0,
+        "recommended_losses": 0,
+        "recommended_pushes": 0,
+        "recommended_win_rate": null,
+        "recommended_roi": null,
+        "avg_recommended_ev": null,
+        "avg_realized_edge": null,
+        "calibration_buckets": []
       }
     }
-  }
+  },
+  "runtime_backend": "sklearn",
+  "artifact_strategy": "joblib"
 }

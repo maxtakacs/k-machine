@@ -26,6 +26,7 @@ from k_machine.models.h2o_backend import (
     load_h2o_mojo_model,
 )
 from k_machine.models.training import predict_with_model
+from k_machine.odds.market import build_common_line_probabilities
 
 
 def load_model_bundle(model_path: Path, metadata_path: Path) -> tuple[object, dict]:
@@ -112,6 +113,7 @@ def predict_matchup(
         "cutoff_date": cutoff_date.strftime("%Y-%m-%d"),
         "home_start": bool(home_start),
         "predicted_strikeouts": prediction,
+        "common_line_probabilities": build_common_line_probabilities(prediction),
         "feature_row": feature_row.to_dict(orient="records")[0],
         "lineup": {
             "available": bool(resolved_lineup_context.available),

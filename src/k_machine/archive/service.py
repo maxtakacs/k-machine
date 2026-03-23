@@ -10,6 +10,7 @@ import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from k_machine.config import ATS_EDGE_BUCKETS, DEFAULT_MODEL_TYPE, MODEL_CATALOG, PREDICTION_ARCHIVE_PATH
+from k_machine.odds.market import summarize_market_frame
 from k_machine.odds.cache import load_selected_lines
 from k_machine.odds.service import (
     compare_prediction_to_line,
@@ -149,6 +150,24 @@ def _line_snapshot(line_comparison: dict | None) -> dict | None:
         "retrieved_at": line_comparison.get("retrieved_at"),
         "predicted_side": line_comparison.get("predicted_side"),
         "predicted_edge": line_comparison.get("predicted_edge"),
+        "clear_line_probability": line_comparison.get("clear_line_probability"),
+        "over_probability": line_comparison.get("over_probability"),
+        "under_probability": line_comparison.get("under_probability"),
+        "push_probability": line_comparison.get("push_probability"),
+        "fair_over_price": line_comparison.get("fair_over_price"),
+        "fair_under_price": line_comparison.get("fair_under_price"),
+        "best_over_price": line_comparison.get("best_over_price"),
+        "best_under_price": line_comparison.get("best_under_price"),
+        "market_over_probability": line_comparison.get("market_over_probability"),
+        "market_under_probability": line_comparison.get("market_under_probability"),
+        "over_expected_value": line_comparison.get("over_expected_value"),
+        "under_expected_value": line_comparison.get("under_expected_value"),
+        "recommended_bet_side": line_comparison.get("recommended_bet_side"),
+        "recommended_bet_price": line_comparison.get("recommended_bet_price"),
+        "recommended_bet_ev": line_comparison.get("recommended_bet_ev"),
+        "recommended_bet_outcome": line_comparison.get("recommended_bet_outcome"),
+        "recommended_bet_roi": line_comparison.get("recommended_bet_roi"),
+        "actual_over_hit": line_comparison.get("actual_over_hit"),
         "actual_side": line_comparison.get("actual_side"),
         "ats_outcome": line_comparison.get("ats_outcome"),
         "actual_strikeouts": line_comparison.get("actual_strikeouts"),
@@ -215,14 +234,32 @@ def _archive_row(
         "line": line_snapshot.get("line") if line_snapshot else None,
         "predicted_side": line_snapshot.get("predicted_side") if line_snapshot else None,
         "predicted_edge": line_snapshot.get("predicted_edge") if line_snapshot else None,
+        "clear_line_probability": line_snapshot.get("clear_line_probability") if line_snapshot else None,
+        "over_probability": line_snapshot.get("over_probability") if line_snapshot else None,
+        "under_probability": line_snapshot.get("under_probability") if line_snapshot else None,
+        "push_probability": line_snapshot.get("push_probability") if line_snapshot else None,
+        "fair_over_price": line_snapshot.get("fair_over_price") if line_snapshot else None,
+        "fair_under_price": line_snapshot.get("fair_under_price") if line_snapshot else None,
+        "best_over_price": line_snapshot.get("best_over_price") if line_snapshot else None,
+        "best_under_price": line_snapshot.get("best_under_price") if line_snapshot else None,
+        "market_over_probability": line_snapshot.get("market_over_probability") if line_snapshot else None,
+        "market_under_probability": line_snapshot.get("market_under_probability") if line_snapshot else None,
+        "over_expected_value": line_snapshot.get("over_expected_value") if line_snapshot else None,
+        "under_expected_value": line_snapshot.get("under_expected_value") if line_snapshot else None,
+        "recommended_bet_side": line_snapshot.get("recommended_bet_side") if line_snapshot else None,
+        "recommended_bet_price": line_snapshot.get("recommended_bet_price") if line_snapshot else None,
+        "recommended_bet_ev": line_snapshot.get("recommended_bet_ev") if line_snapshot else None,
         "edge_bucket": classify_edge_bucket(line_snapshot.get("predicted_edge") if line_snapshot else None),
         "actual_strikeouts": None,
         "actual_bucket": None,
         "prediction_signed_error": None,
         "prediction_abs_error": None,
         "prediction_squared_error": None,
+        "actual_over_hit": None,
         "actual_side": line_snapshot.get("actual_side") if line_snapshot else None,
         "ats_outcome": line_snapshot.get("ats_outcome") if line_snapshot else None,
+        "recommended_bet_outcome": None,
+        "recommended_bet_roi": None,
         "realized_edge": None,
         "settlement_status": "pending",
         "settled_at": None,
@@ -403,9 +440,27 @@ def _settle_row(
             settled["line"] = comparison.get("line")
             settled["predicted_side"] = comparison.get("predicted_side")
             settled["predicted_edge"] = comparison.get("predicted_edge")
+            settled["clear_line_probability"] = comparison.get("clear_line_probability")
+            settled["over_probability"] = comparison.get("over_probability")
+            settled["under_probability"] = comparison.get("under_probability")
+            settled["push_probability"] = comparison.get("push_probability")
+            settled["fair_over_price"] = comparison.get("fair_over_price")
+            settled["fair_under_price"] = comparison.get("fair_under_price")
+            settled["best_over_price"] = comparison.get("best_over_price")
+            settled["best_under_price"] = comparison.get("best_under_price")
+            settled["market_over_probability"] = comparison.get("market_over_probability")
+            settled["market_under_probability"] = comparison.get("market_under_probability")
+            settled["over_expected_value"] = comparison.get("over_expected_value")
+            settled["under_expected_value"] = comparison.get("under_expected_value")
+            settled["recommended_bet_side"] = comparison.get("recommended_bet_side")
+            settled["recommended_bet_price"] = comparison.get("recommended_bet_price")
+            settled["recommended_bet_ev"] = comparison.get("recommended_bet_ev")
             settled["edge_bucket"] = classify_edge_bucket(comparison.get("predicted_edge"))
+            settled["actual_over_hit"] = comparison.get("actual_over_hit")
             settled["actual_side"] = comparison.get("actual_side")
             settled["ats_outcome"] = comparison.get("ats_outcome")
+            settled["recommended_bet_outcome"] = comparison.get("recommended_bet_outcome")
+            settled["recommended_bet_roi"] = comparison.get("recommended_bet_roi")
             settled["realized_edge"] = (
                 float(actual_strikeouts) - float(comparison["line"])
                 if actual_strikeouts is not None and comparison.get("line") is not None
@@ -425,6 +480,24 @@ def _settle_row(
                 "retrieved_at": comparison.get("retrieved_at"),
                 "predicted_side": comparison.get("predicted_side"),
                 "predicted_edge": comparison.get("predicted_edge"),
+                "clear_line_probability": comparison.get("clear_line_probability"),
+                "over_probability": comparison.get("over_probability"),
+                "under_probability": comparison.get("under_probability"),
+                "push_probability": comparison.get("push_probability"),
+                "fair_over_price": comparison.get("fair_over_price"),
+                "fair_under_price": comparison.get("fair_under_price"),
+                "best_over_price": comparison.get("best_over_price"),
+                "best_under_price": comparison.get("best_under_price"),
+                "market_over_probability": comparison.get("market_over_probability"),
+                "market_under_probability": comparison.get("market_under_probability"),
+                "over_expected_value": comparison.get("over_expected_value"),
+                "under_expected_value": comparison.get("under_expected_value"),
+                "recommended_bet_side": comparison.get("recommended_bet_side"),
+                "recommended_bet_price": comparison.get("recommended_bet_price"),
+                "recommended_bet_ev": comparison.get("recommended_bet_ev"),
+                "recommended_bet_outcome": comparison.get("recommended_bet_outcome"),
+                "recommended_bet_roi": comparison.get("recommended_bet_roi"),
+                "actual_over_hit": comparison.get("actual_over_hit"),
                 "actual_side": comparison.get("actual_side"),
                 "ats_outcome": comparison.get("ats_outcome"),
                 "actual_strikeouts": comparison.get("actual_strikeouts"),
@@ -482,6 +555,13 @@ def _summary_frame(rows: list[dict]) -> pd.DataFrame:
     frame["prediction_abs_error"] = pd.to_numeric(frame["prediction_abs_error"], errors="coerce")
     frame["prediction_signed_error"] = pd.to_numeric(frame["prediction_signed_error"], errors="coerce")
     frame["predicted_edge"] = pd.to_numeric(frame["predicted_edge"], errors="coerce")
+    frame["over_probability"] = pd.to_numeric(frame.get("over_probability"), errors="coerce")
+    frame["under_probability"] = pd.to_numeric(frame.get("under_probability"), errors="coerce")
+    frame["over_expected_value"] = pd.to_numeric(frame.get("over_expected_value"), errors="coerce")
+    frame["under_expected_value"] = pd.to_numeric(frame.get("under_expected_value"), errors="coerce")
+    frame["recommended_bet_ev"] = pd.to_numeric(frame.get("recommended_bet_ev"), errors="coerce")
+    frame["recommended_bet_roi"] = pd.to_numeric(frame.get("recommended_bet_roi"), errors="coerce")
+    frame["realized_edge"] = pd.to_numeric(frame.get("realized_edge"), errors="coerce")
     return frame
 
 
@@ -508,6 +588,25 @@ def _summarize_metrics(frame: pd.DataFrame) -> dict[str, object]:
         "pushes": 0,
         "win_rate": None,
         "avg_predicted_edge": None,
+        "market_rows": 0,
+        "market_calibration_rows": 0,
+        "market_brier_score": None,
+        "market_log_loss": None,
+        "avg_over_probability": None,
+        "actual_over_rate": None,
+        "positive_ev_rows": 0,
+        "avg_over_ev": None,
+        "avg_under_ev": None,
+        "recommended_bets": 0,
+        "recommended_pending": 0,
+        "recommended_wins": 0,
+        "recommended_losses": 0,
+        "recommended_pushes": 0,
+        "recommended_win_rate": None,
+        "recommended_roi": None,
+        "avg_recommended_ev": None,
+        "avg_realized_edge": None,
+        "market_calibration_buckets": [],
     }
     if valid.empty:
         return summary
@@ -548,6 +647,30 @@ def _summarize_metrics(frame: pd.DataFrame) -> dict[str, object]:
             "avg_predicted_edge": float(line_rows["predicted_edge"].dropna().mean())
             if line_rows["predicted_edge"].notna().any()
             else None,
+        }
+    )
+    market_summary = summarize_market_frame(line_rows.reset_index(drop=True))
+    summary.update(
+        {
+            "market_rows": int(market_summary["market_rows"]),
+            "market_calibration_rows": int(market_summary["calibration_rows"]),
+            "market_brier_score": market_summary["brier_score"],
+            "market_log_loss": market_summary["log_loss"],
+            "avg_over_probability": market_summary["avg_over_probability"],
+            "actual_over_rate": market_summary["actual_over_rate"],
+            "positive_ev_rows": int(market_summary["positive_ev_rows"]),
+            "avg_over_ev": market_summary["avg_over_ev"],
+            "avg_under_ev": market_summary["avg_under_ev"],
+            "recommended_bets": int(market_summary["recommended_bets"]),
+            "recommended_pending": int(market_summary["recommended_pending"]),
+            "recommended_wins": int(market_summary["recommended_wins"]),
+            "recommended_losses": int(market_summary["recommended_losses"]),
+            "recommended_pushes": int(market_summary["recommended_pushes"]),
+            "recommended_win_rate": market_summary["recommended_win_rate"],
+            "recommended_roi": market_summary["recommended_roi"],
+            "avg_recommended_ev": market_summary["avg_recommended_ev"],
+            "avg_realized_edge": market_summary["avg_realized_edge"],
+            "market_calibration_buckets": market_summary["calibration_buckets"],
         }
     )
     return summary

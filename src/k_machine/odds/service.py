@@ -13,6 +13,10 @@ import requests
 from k_machine.config import ATS_EDGE_THRESHOLDS, MLB_TEAM_ALIASES
 from k_machine.features.baseline import resolve_pitcher_name
 from k_machine.odds.cache import load_line_cache, load_selected_lines, persist_line_quotes
+from k_machine.odds.market import (
+    build_market_probability_summary,
+    summarize_market_frame,
+)
 
 
 ODDS_API_BASE_URL = "https://api.the-odds-api.com/v4"
@@ -258,6 +262,12 @@ def compare_prediction_to_line(
         else:
             ats_outcome = "loss"
 
+    market_summary = build_market_probability_summary(
+        predicted_strikeouts=predicted_strikeouts,
+        line_summary=line_summary,
+        actual_strikeouts=actual_strikeouts,
+    )
+
     return {
         "line": line_value,
         "predicted_side": predicted_side,
@@ -271,6 +281,7 @@ def compare_prediction_to_line(
         "source": line_summary.get("source"),
         "retrieved_at": line_summary.get("retrieved_at"),
         "bookmakers": line_summary.get("bookmakers", []),
+        **market_summary,
     }
 
 
@@ -906,4 +917,5 @@ def build_ats_metrics(
         "line_matched_games": matched_games,
         "available_games": available_games,
         "thresholds": thresholds_payload,
+        "market": summarize_market_frame(pd.DataFrame(comparisons)),
     }

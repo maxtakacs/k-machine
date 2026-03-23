@@ -366,6 +366,15 @@ def build_walk_forward_summary(
     decay_constant_days: float = 90.0,
     split_count: int = DEFAULT_WALK_FORWARD_SPLITS,
 ) -> dict[str, object]:
+    if int(split_count) <= 1:
+        return {
+            "enabled": False,
+            "split_count": 0,
+            "mae": None,
+            "rmse": None,
+            "r2": None,
+            "folds": [],
+        }
     normalized_split_count = max(2, int(split_count))
     if len(frame) <= normalized_split_count:
         return {

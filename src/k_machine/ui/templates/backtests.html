@@ -197,6 +197,16 @@
             <strong class="summary-number">{{ "%+.2f"|format(overall.avg_predicted_edge) if overall.avg_predicted_edge is not none else "N/A" }}</strong>
             <p>Only rows with saved line context contribute to edge summaries.</p>
           </article>
+          <article>
+            <p class="summary-label">Market Brier</p>
+            <strong class="summary-number">{{ "%.3f"|format(overall.market_brier_score) if overall.market_brier_score is not none else "N/A" }}</strong>
+            <p>{{ overall.market_calibration_rows }} rows had both saved lines and settled over/under outcomes.</p>
+          </article>
+          <article>
+            <p class="summary-label">Recommended ROI</p>
+            <strong class="summary-number">{{ "%+.3f"|format(overall.recommended_roi) if overall.recommended_roi is not none else "N/A" }}</strong>
+            <p>{{ overall.recommended_wins }}-{{ overall.recommended_losses }}-{{ overall.recommended_pushes }} on {{ overall.recommended_bets }} positive-EV recommendations.</p>
+          </article>
         </div>
       </section>
     </div>

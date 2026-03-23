@@ -421,7 +421,7 @@
                   {% set line_info = row.line_comparisons[spec_name] %}
                   <div class="table-subtext">
                     {% if line_info and line_info.available %}
-                    {{ line_info.predicted_side|upper }} {{ "%+.2f"|format(line_info.predicted_edge) }}
+                    {{ line_info.predicted_side|upper }} {{ "%+.2f"|format(line_info.predicted_edge) }} · {{ "%.0f%%"|format(line_info.clear_line_probability * 100) if line_info.clear_line_probability is not none else "N/A" }}
                     {% else %}
                     No line
                     {% endif %}

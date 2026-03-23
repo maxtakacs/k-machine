@@ -45,6 +45,7 @@ Completed so far:
 33. A durable prediction archive now exists for UI and CLI prediction runs, with automatic row capture, local settlement against actual results and saved selected lines, JSON/CSV review bundles, and a dedicated Archive page for filtered accuracy review.
 34. Opponent feature engineering is now centralized in a dedicated module, the promoted HistGB default now includes targeted last-10 and home/away opponent split features plus last-10 CSW/first-pitch-strike extensions, and dedicated validation/search reports now exist for that promotion decision.
 35. An optional H2O AutoML experiment track now exists with MOJO artifact persistence, backend-aware saved-spec metadata, CLI/UI-compatible scoring reloads, and an initial retained `h2o-automl-initial` experiment that stays unpromoted pending ATS evidence.
+36. A market-probability layer now exists on top of the point forecast, including common-line over probabilities, fair prices, expected value, archive/backtest calibration metrics, and positive-EV recommendation tracking whenever saved line data exists.
 
 ## Completed Work
 
@@ -114,10 +115,10 @@ What this established:
 - the daily slate workflow can now turn a selected date into a full starter projection table
 - the project now supports saved model-spec versioning and model retraining directly from the UI
 - the project has enough signal to justify the next implementation phase
-- the current tuned production starter spec is a HistGB Poisson model retrained on the larger regular-season 2023-2025 corpus with these current metrics:
-- `MAE = 1.8111`
-- `RMSE = 2.2891`
-- `R^2 = 0.1459`
+- the current tuned production starter spec is a 70-feature HistGB Poisson model retrained on the larger regular-season 2023-2025 corpus after the phase-2 step-8 pitcher-vs-opponent ablation pass, with these current metrics:
+- `MAE = 1.8076`
+- `RMSE = 2.2842`
+- `R^2 = 0.1495`
 - `baseline MAE = 1.9739`
 - additional model tests on the same full-corpus split now show:
 - `Random Forest: MAE = 1.8444, RMSE = 2.3150, R^2 = 0.1264`
@@ -407,6 +408,7 @@ What the validation established:
 - removing the 10-feature `last10_extensions` package degrades holdout from `MAE 1.8111 / RMSE 2.2891` to `MAE 1.8132 / RMSE 2.2911`
 - the strongest gains from the promoted 78-feature mix are concentrated in left-handed starter slices and away-vs-lefty matchups, while away-vs-righty remains the weakest slice
 - adding every available home/away raw-count split back into the model still hurts the default holdout, so the 90-feature expanded pools were not promoted
+- a later phase-2 step-8 ablation removed the pitcher-vs-opponent subset from the promoted default, leaving the richer opponent windows in place but cutting the current active HistGB spec back to 70 features
 
 ## 12. Historical backtesting workflow
 
@@ -484,29 +486,65 @@ Completed:
 - user-facing spec comparison now exists in the Model Tuner with metric deltas, parameter diffs, and feature diffs
 - trained saved specs can now be promoted back to active without retraining
 - saved specs now carry notes, rationale, tags, and backend/artifact metadata fields to keep the experiment registry compatible with future non-sklearn backends
-- the promoted default HistGB artifacts were refreshed under the new step-6 flow and now record `holdout MAE 1.8111 / RMSE 2.2891 / R² 0.1459` plus `walk-forward MAE 1.8277 / RMSE 2.2883 / R² 0.1538`
+- the promoted default HistGB artifacts were refreshed again after the step-8 larger-corpus ablation and now record `holdout MAE 1.8076 / RMSE 2.2842 / R² 0.1495` plus `walk-forward MAE 1.8203 / RMSE 2.2790 / R² 0.1606`
 - the optional H2O experiment backend now persists MOJO artifacts, reloads them through the shared prediction service, and surfaces `h2o_automl` in the Model Tuner alongside the existing scikit-learn families
-- the first retained H2O spec is [feature_specs/h2o-automl-initial.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/h2o-automl-initial.json), backed by [models/specs/h2o-automl-initial.mojo.zip](/Users/maxxe/VSCode/Projects/k-machine/models/specs/h2o-automl-initial.mojo.zip) and [outputs/h2o_automl_step6a.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/h2o_automl_step6a.json), with `holdout MAE 1.9588 / RMSE 2.4347 / R² 0.0923` and `walk-forward MAE 1.8661 / RMSE 2.3437 / R² 0.0974` on a bounded `last_2_months` training window
+- the first retained H2O spec is [feature_specs/h2o-automl-initial.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/h2o-automl-initial.json), backed by [models/specs/h2o-automl-initial.mojo.zip](/Users/maxxe/VSCode/Projects/k-machine/models/specs/h2o-automl-initial.mojo.zip) and [outputs/h2o_automl_step6a.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/h2o_automl_step6a.json), with `holdout MAE 1.9588 / RMSE 2.4347 / R² 0.0923` and `walk-forward MAE 1.8661 / RMSE 2.3437 / R² 0.0974` on a bounded `last_2_months` training window; it remains a retained step-6A artifact from the earlier 78-feature package rather than the current 70-feature default
 - that H2O experiment is intentionally retained but not promoted, because the active HistGB default is still stronger on the main benchmark and ATS evidence for the H2O path has not arrived yet
+- a shared market module now converts point forecasts into Poisson-based line-clear probabilities, fair over/under prices, and EV calculations for saved lines
+- archive and backtest summaries now expose market calibration rows, Brier score, log loss, positive-EV recommendation counts, and recommendation ROI alongside the existing ATS record
+- the current local selected-line and line-history stores are still empty, so those new market-calibration fields are available in the schema and UI now but remain unpopulated until line data is imported or harvested
+
+## 18. Pitcher-versus-opponent feature validation
+
+Completed:
+
+- the new step-8 report now exists in [scripts/validate_pitcher_vs_opponent_features.py](/Users/maxxe/VSCode/Projects/k-machine/scripts/validate_pitcher_vs_opponent_features.py) and writes [outputs/pitcher_vs_opponent_feature_validation.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/pitcher_vs_opponent_feature_validation.json)
+- the larger-corpus ablation now compares four packages directly: no pitcher-vs-opponent features, counts-and-recency only, the prior raw-average package, and a shrinkage-replacement package
+- the promoted 70-feature HistGB default now removes the pitcher-vs-opponent package entirely because `no_pitcher_vs_opponent` beat every alternative on the main holdout slice
+- the slice report now breaks the comparison out by repeat-division matchups, elite starters, small-sample opponent history, and exact prior-start buckets, showing that the raw package mostly hurt the small-sample side of the distribution while shrinkage only helped some established-history and elite-starter slices
+
+## 19. Handedness and lineup-composition validation
+
+Completed:
+
+- the new step-8A report now exists in [scripts/validate_handedness_feature_track.py](/Users/maxxe/VSCode/Projects/k-machine/scripts/validate_handedness_feature_track.py) and writes [outputs/handedness_feature_validation.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/handedness_feature_validation.json)
+- the training corpus, live lineup service, and shared feature builders now expose pitcher-vs-LHH/RHH rolling split features, lineup handedness composition features, and grouped handedness matchup features
+- the HistGB ablation compares four packages directly: the current 70-feature default, pitcher-splits only, lineup-composition only, and the full handedness track
+- the all-model sweep now compares the current active feature package against the full handedness track across `hist_gradient_boosting_poisson`, `extra_trees`, `random_forest`, `poisson_glm`, and `h2o_automl`
+- the best overall candidate on the main holdout is the 86-feature `full_handedness_track` HistGB package at `MAE 1.7920 / RMSE 2.2659 / R² 0.1631`, ahead of the current active 70-feature HistGB default at `MAE 1.8076 / RMSE 2.2842 / R² 0.1495`
+- that winning holdout candidate is retained as [feature_specs/opening-day-hgb-tuned.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/opening-day-hgb-tuned.json) with walk-forward `MAE 1.8108 / RMSE 2.2646 / R² 0.1712`
+- promotion was intentionally blocked by backtest evidence: on the live-like `2025-09-01` through `2025-09-28` replay, the active spec beat the step-8A candidate `MAE 1.7478 vs 2.0023`, `RMSE 2.1989 vs 2.4494`, and `bucket_accuracy 0.3481 vs 0.3112`
+- the active/default HistGB artifacts therefore remain unchanged after step 8A, satisfying the checklist requirement that handedness-feature promotion decisions must clear both ablation and backtest review
+
+## 20. Workload and leash proxy validation
+
+Completed:
+
+- the corpus build now carries outing-length and removal inputs including `outs_recorded`, `innings_pitched`, `strikeouts_per_inning`, `pitches_per_inning`, `pitches_per_batter`, `last_inning_reached`, and `removed_mid_inning`
+- the shared feature builders now expose a workload/leash track with rolling innings-pitched, strikeouts-per-inning, pitches-per-inning, pitches-per-batter, pitch-ceiling, removal-rate, workload-stress, and expected-outs features for both historical rows and live predictions
+- the new step-13 report now exists in [scripts/validate_workload_leash_features.py](/Users/maxxe/VSCode/Projects/k-machine/scripts/validate_workload_leash_features.py) and writes [outputs/workload_leash_feature_validation.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/workload_leash_feature_validation.json)
+- the HistGB ablation compares the current 70-feature default against `workload_efficiency_only`, `leash_context_only`, and the full 79-feature workload track
+- the current default remained best overall on the main holdout: `MAE 1.8076 / RMSE 2.2842 / R² 0.1495`, ahead of `workload_efficiency_only` (`1.8108 / 2.2879`), `full_workload_track` (`1.8109 / 2.2879`), and `leash_context_only` (`1.8109 / 2.2871`)
+- the mid-tier-vs-ace slice did not justify promotion: the leash-only package was slightly less harmful for mid-tier starters than for aces, but it still regressed both groups (`mid_tier MAE -0.0028`, `ace MAE -0.0054` versus baseline)
+- permutation importance on the full workload track shows only tiny positive signal from `pitcher_innings_pitched_last_5`, `pitcher_pitches_per_batter_last_5`, and `pitcher_expected_outs_last_5`, while the new workload features do not enter the top-20 overall feature ranking
+- the workload/leash features therefore remain implemented but unpromoted, preserved as diagnostics for future narrower experiments rather than the active default
 
 ## What Remains To Reach the Original Plan
 
 The highest-priority remaining items are:
 
 1. Improve lineup ingestion further with a dedicated projected-lineup feed instead of only confirmed MLB boxscores and manual imports.
-2. Validate and improve the enriched feature set now that the model is training on the full 2023-2026 corpus.
-3. Strengthen and validate the pitcher-vs-opponent recent-history features on the larger dataset.
-4. Add calibration, probability, and richer market-evaluation layers on top of the point forecast.
-5. Add recurring diagnostics and data-quality checks before future promotions.
+2. Refine the retained handedness track further so a smaller platoon-aware package can try to preserve the holdout gains without regressing the recent live-like backtest window.
+3. Add recurring diagnostics and data-quality checks before future promotions.
+4. Revisit the workload/leash track only with narrower candidates around `innings_pitched_last_5`, `pitches_per_batter_last_5`, and `expected_outs_last_5`, because the full package was too weak to promote.
 
 ## Recommended Next Build Step
 
 The next practical implementation step should be:
 
 1. improve projected-lineup ingestion beyond confirmed MLB boxscores and manual imports
-2. deepen validation on the promoted opponent and lineup feature set with backtests and market-oriented review
-3. add calibration, probability, and richer market-facing evaluation on top of the point forecast
-4. add recurring diagnostics and data-quality checks before future promotions
+2. add recurring diagnostics and data-quality checks before future promotions
+3. revisit the retained handedness candidate with a narrower ablation around the lineup-composition-only package
 
 ## Files Added In This Scaffolding Pass
 

@@ -34,7 +34,10 @@ TensorFlow and PyTorch should be treated as optional later experiments, not the 
 Current implementation note:
 
 - the optional `h2o_automl` family is now wired into the saved-spec registry and prediction runtime through MOJO artifacts
-- the first retained H2O spec is `h2o-automl-initial`, trained on the current 78-feature package with a bounded `last_2_months` window and kept for future ATS review rather than promotion
+- the first retained H2O spec is `h2o-automl-initial`, trained on the earlier 78-feature phase-1 package with a bounded `last_2_months` window and kept for future ATS review rather than promotion
+- the current promoted HistGB default is now a 70-feature package after the phase-2 step-8 larger-corpus ablation demoted the pitcher-vs-opponent feature group
+- the phase-2 step-8A handedness track is now implemented as a separate saved-spec experiment; the full 86-feature HistGB candidate won the cross-model holdout sweep but stayed unpromoted because the recent live-like backtest window regressed against the active 70-feature default
+- the phase-2 step-13 workload/leash track is now implemented in the corpus and prediction path, but its validation report kept the active default unchanged because all workload variants regressed on the main holdout and none of the new features ranked among the top-20 overall drivers
 
 ## Core Modeling Principle
 
@@ -253,6 +256,10 @@ Rules:
 - If no recent head-to-head history exists, leave these features null and let the model fall back to general pitcher and opponent features.
 - Do not use very old head-to-head history as if it were equally relevant to recent data.
 - If there is only one prior appearance against that team, keep the sample count feature so the model can learn the confidence level.
+
+Current validation note:
+
+- the larger-corpus step-8 ablation now keeps this head-to-head group unpromoted in the active HistGB default, because the current 70-feature package scores better overall without it even though some elite-starter and established-history slices still show localized value
 
 ## 7. Season and context features
 
@@ -596,6 +603,12 @@ Track:
 - error by strikeout range bucket
 - calibration for 4+, 6+, 8+, 10+ strikeout thresholds
 
+Current implementation note:
+
+- the phase-1 market layer now converts point forecasts into Poisson-based over/under probabilities for common strikeout lines and saved matchup lines
+- archive and backtest review now record Brier score, log loss, fair prices, EV, realized edge, and positive-EV recommendation tracking when saved line data exists
+- the current local line stores are still empty, so those calibration fields are implemented but not yet populated by real imported line history
+
 ## 19. Feature diagnostics
 
 For every training cycle, generate:
@@ -641,7 +654,8 @@ Existing local prototype files:
 
 Current implementation note:
 
-- the current saved tuned default is a HistGB Poisson saved spec with holdout metrics around `MAE 1.8302`, `RMSE 2.3047`, and `R^2 0.1342`
+- the current active/default saved spec is a 70-feature HistGB Poisson model with holdout `MAE 1.8076`, `RMSE 2.2842`, and `R^2 0.1495`
+- the retained step-8A handedness candidate is an 86-feature HistGB Poisson saved spec with holdout `MAE 1.7920`, `RMSE 2.2659`, and `R^2 0.1631`, but it is not the default because the recent live-like backtest window regressed
 - the project now also supports Extra Trees, Random Forest, and Poisson GLM inside the saved-spec workflow, plus a broader search script for feature-subset and hyperparameter experiments
 
 ## Future Plans

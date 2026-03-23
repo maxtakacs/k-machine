@@ -8,6 +8,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from k_machine.config import DEFAULT_MODEL_TYPE, MODEL_CATALOG
 from k_machine.features.baseline import resolve_pitcher_name
+from k_machine.odds.market import summarize_market_frame
 from k_machine.odds.service import build_matchup_line_context, line_context_to_comparison, normalize_team_code
 from k_machine.predict.service import predict_matchup
 
@@ -163,9 +164,32 @@ def _prediction_record(
         "line": line_comparison.get("line") if line_comparison else None,
         "predicted_side": line_comparison.get("predicted_side") if line_comparison else None,
         "predicted_edge": line_comparison.get("predicted_edge") if line_comparison else None,
+        "clear_line_probability": line_comparison.get("clear_line_probability") if line_comparison else None,
+        "over_probability": line_comparison.get("over_probability") if line_comparison else None,
+        "under_probability": line_comparison.get("under_probability") if line_comparison else None,
+        "push_probability": line_comparison.get("push_probability") if line_comparison else None,
+        "fair_over_price": line_comparison.get("fair_over_price") if line_comparison else None,
+        "fair_under_price": line_comparison.get("fair_under_price") if line_comparison else None,
+        "best_over_price": line_comparison.get("best_over_price") if line_comparison else None,
+        "best_under_price": line_comparison.get("best_under_price") if line_comparison else None,
+        "market_over_probability": line_comparison.get("market_over_probability") if line_comparison else None,
+        "market_under_probability": line_comparison.get("market_under_probability") if line_comparison else None,
+        "over_expected_value": line_comparison.get("over_expected_value") if line_comparison else None,
+        "under_expected_value": line_comparison.get("under_expected_value") if line_comparison else None,
+        "recommended_bet_side": line_comparison.get("recommended_bet_side") if line_comparison else None,
+        "recommended_bet_price": line_comparison.get("recommended_bet_price") if line_comparison else None,
+        "recommended_bet_ev": line_comparison.get("recommended_bet_ev") if line_comparison else None,
+        "actual_over_hit": line_comparison.get("actual_over_hit") if line_comparison else None,
         "actual_side": line_comparison.get("actual_side") if line_comparison else None,
         "ats_outcome": line_comparison.get("ats_outcome") if line_comparison else None,
+        "recommended_bet_outcome": line_comparison.get("recommended_bet_outcome") if line_comparison else None,
+        "recommended_bet_roi": line_comparison.get("recommended_bet_roi") if line_comparison else None,
         "lookup_mode": line_comparison.get("lookup_mode") if line_comparison else None,
+        "realized_edge": (
+            float(actual_strikeouts) - float(line_comparison["line"])
+            if line_comparison and line_comparison.get("line") is not None
+            else None
+        ),
         "model_metrics": metadata.get("metrics", {}),
     }
 
@@ -191,6 +215,25 @@ def _summarize_metrics(frame: pd.DataFrame) -> dict[str, object]:
         "pushes": 0,
         "win_rate": None,
         "avg_predicted_edge": None,
+        "market_rows": 0,
+        "market_calibration_rows": 0,
+        "market_brier_score": None,
+        "market_log_loss": None,
+        "avg_over_probability": None,
+        "actual_over_rate": None,
+        "positive_ev_rows": 0,
+        "avg_over_ev": None,
+        "avg_under_ev": None,
+        "recommended_bets": 0,
+        "recommended_pending": 0,
+        "recommended_wins": 0,
+        "recommended_losses": 0,
+        "recommended_pushes": 0,
+        "recommended_win_rate": None,
+        "recommended_roi": None,
+        "avg_recommended_ev": None,
+        "avg_realized_edge": None,
+        "market_calibration_buckets": [],
     }
     if valid.empty:
         return summary
@@ -224,6 +267,30 @@ def _summarize_metrics(frame: pd.DataFrame) -> dict[str, object]:
             "avg_predicted_edge": float(line_rows["predicted_edge"].dropna().mean())
             if line_rows["predicted_edge"].notna().any()
             else None,
+        }
+    )
+    market_summary = summarize_market_frame(line_rows.reset_index(drop=True))
+    summary.update(
+        {
+            "market_rows": int(market_summary["market_rows"]),
+            "market_calibration_rows": int(market_summary["calibration_rows"]),
+            "market_brier_score": market_summary["brier_score"],
+            "market_log_loss": market_summary["log_loss"],
+            "avg_over_probability": market_summary["avg_over_probability"],
+            "actual_over_rate": market_summary["actual_over_rate"],
+            "positive_ev_rows": int(market_summary["positive_ev_rows"]),
+            "avg_over_ev": market_summary["avg_over_ev"],
+            "avg_under_ev": market_summary["avg_under_ev"],
+            "recommended_bets": int(market_summary["recommended_bets"]),
+            "recommended_pending": int(market_summary["recommended_pending"]),
+            "recommended_wins": int(market_summary["recommended_wins"]),
+            "recommended_losses": int(market_summary["recommended_losses"]),
+            "recommended_pushes": int(market_summary["recommended_pushes"]),
+            "recommended_win_rate": market_summary["recommended_win_rate"],
+            "recommended_roi": market_summary["recommended_roi"],
+            "avg_recommended_ev": market_summary["avg_recommended_ev"],
+            "avg_realized_edge": market_summary["avg_realized_edge"],
+            "market_calibration_buckets": market_summary["calibration_buckets"],
         }
     )
     return summary

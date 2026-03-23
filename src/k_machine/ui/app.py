@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,8 +64,12 @@ from k_machine.tuning.specs import (
 
 
 MODULE_DIR = Path(__file__).resolve().parent
+ROOT_DIR = MODULE_DIR.parents[2]
 TEMPLATE_DIR = MODULE_DIR / "templates"
 STATIC_DIR = MODULE_DIR / "static"
+FEATURE_IMPACT_REPORT_PATH = ROOT_DIR / "outputs" / "extensive_feature_impact_report.json"
+FEATURE_IMPACT_REPORT_CSV_PATH = ROOT_DIR / "outputs" / "extensive_feature_impact_report.csv"
+FEATURE_IMPACT_SCRIPT_PATH = ROOT_DIR / "scripts" / "strikeout_feature_analysis.py"
 TEAM_PRIMARY_COLORS = {
     "ATH": "#003831",
     "ATL": "#CE1141",
@@ -235,6 +242,62 @@ def create_app() -> Flask:
         target_metadata_path.write_text(json.dumps(metadata, indent=2), encoding="ascii")
         return True
 
+    def load_feature_impact_snapshot() -> dict | None:
+        if not FEATURE_IMPACT_REPORT_PATH.exists():
+            return None
+        payload = json.loads(FEATURE_IMPACT_REPORT_PATH.read_text(encoding="ascii"))
+        feature_rows = [row for row in payload.get("feature_impact", []) if row.get("feature") != "__baseline__"]
+        baseline_row = next(
+            (row for row in payload.get("feature_impact", []) if row.get("feature") == "__baseline__"),
+            {},
+        )
+        group_rows = list(payload.get("feature_groups", []))
+        generated_at = pd.Timestamp(FEATURE_IMPACT_REPORT_PATH.stat().st_mtime, unit="s").strftime("%Y-%m-%d %H:%M")
+        return {
+            "spec_name": str(payload.get("spec_name", "active")),
+            "model_type": payload.get("model_type", DEFAULT_MODEL_TYPE),
+            "feature_count": int(payload.get("feature_count", len(feature_rows))),
+            "generated_at": generated_at,
+            "baseline_holdout_mae": baseline_row.get("baseline_holdout_mae"),
+            "baseline_holdout_rmse": baseline_row.get("baseline_holdout_rmse"),
+            "top_features": feature_rows[:5],
+            "top_groups": group_rows[:3],
+        }
+
+    def refresh_feature_impact_report() -> dict:
+        env = os.environ.copy()
+        python_path = str(ROOT_DIR / "src")
+        existing_python_path = env.get("PYTHONPATH", "").strip()
+        env["PYTHONPATH"] = (
+            python_path if not existing_python_path else f"{python_path}{os.pathsep}{existing_python_path}"
+        )
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(FEATURE_IMPACT_SCRIPT_PATH),
+                "--spec-name",
+                "active",
+                "--output-path",
+                str(FEATURE_IMPACT_REPORT_PATH),
+                "--csv-path",
+                str(FEATURE_IMPACT_REPORT_CSV_PATH),
+            ],
+            cwd=ROOT_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            stderr = completed.stderr.strip()
+            stdout = completed.stdout.strip()
+            detail = stderr or stdout or "Unknown feature-impact refresh failure."
+            raise RuntimeError(f"Feature-impact refresh failed: {detail}")
+        snapshot = load_feature_impact_snapshot()
+        if snapshot is None:
+            raise RuntimeError("Feature-impact refresh completed but no report was written.")
+        return snapshot
+
     def base_context() -> dict:
         active_spec = load_spec()
         active_model_type = normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE))
@@ -332,6 +395,7 @@ def create_app() -> Flask:
             },
             "spec_comparison": None,
             "leaderboard_result": None,
+            "feature_impact_snapshot": load_feature_impact_snapshot(),
         }
 
     def render_home(context: dict) -> str:
@@ -1234,6 +1298,19 @@ def create_app() -> Flask:
             )
             context["tuner_message"] = (
                 f"Promoted '{promotion['name']}' to the active spec without retraining."
+            )
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_tuner(context)
+
+    @app.post("/model-tuner/refresh-feature-impact")
+    def model_tuner_refresh_feature_impact() -> str:
+        context = base_context()
+        try:
+            snapshot = refresh_feature_impact_report()
+            context["feature_impact_snapshot"] = snapshot
+            context["tuner_message"] = (
+                f"Refreshed the active-spec feature-impact report from '{snapshot['spec_name']}'."
             )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)

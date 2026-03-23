@@ -43,23 +43,63 @@ def _default_lineup_snapshot() -> dict[str, float]:
         snapshot[f"lineup_bvp_strikeouts_last_{suffix}"] = 0.0
         snapshot[f"lineup_bvp_k_rate_last_{suffix}"] = np.nan
         snapshot[f"lineup_bvp_avg_batter_k_rate_last_{suffix}"] = np.nan
+        snapshot[f"lineup_batters_with_pitcher_hand_history_last_{suffix}"] = 0.0
+        snapshot[f"lineup_avg_batter_k_rate_vs_pitcher_hand_last_{suffix}"] = np.nan
+        snapshot[f"lineup_lefty_batter_k_rate_vs_pitcher_hand_last_{suffix}"] = np.nan
+        snapshot[f"lineup_righty_batter_k_rate_vs_pitcher_hand_last_{suffix}"] = np.nan
+    snapshot["lineup_lefty_share"] = np.nan
+    snapshot["lineup_righty_share"] = np.nan
     return snapshot
+
+
+def _normalize_lineup_stand(raw_stand: object, pitcher_hand: str) -> str | None:
+    stand = str(raw_stand or "").upper()
+    if stand in {"L", "R"}:
+        return stand
+    if stand == "S":
+        return "L" if str(pitcher_hand).upper() == "R" else "R"
+    return None
 
 
 def _lineup_override_snapshot(
     *,
-    batter_ids: list[int],
+    hitters: list[dict],
     pitcher_id: int,
+    pitcher_hand: str,
     history_frame: pd.DataFrame,
     cutoff_date: pd.Timestamp,
 ) -> dict[str, float]:
     snapshot = _default_lineup_snapshot()
-    if not batter_ids or history_frame.empty:
+    if not hitters or history_frame.empty:
         return snapshot
 
-    history_lookup: dict[int, list[tuple[pd.Timestamp, int]]] = {}
-    for batter_id, group in history_frame.groupby("batter", sort=False):
-        history_lookup[int(batter_id)] = [
+    normalized_hitters = [
+        {
+            **hitter,
+            "stand": _normalize_lineup_stand(hitter.get("stand"), pitcher_hand),
+        }
+        for hitter in hitters
+        if hitter.get("batter") is not None
+    ]
+    valid_stands = [str(hitter["stand"]) for hitter in normalized_hitters if hitter.get("stand") in {"L", "R"}]
+    if valid_stands:
+        lefty_count = sum(1 for stand in valid_stands if stand == "L")
+        righty_count = sum(1 for stand in valid_stands if stand == "R")
+        total_count = len(valid_stands)
+        snapshot["lineup_lefty_share"] = float(lefty_count / total_count)
+        snapshot["lineup_righty_share"] = float(righty_count / total_count)
+
+    bvp_history_lookup: dict[int, list[tuple[pd.Timestamp, int]]] = {}
+    for batter_id, group in history_frame.loc[history_frame["pitcher"] == int(pitcher_id)].groupby("batter", sort=False):
+        bvp_history_lookup[int(batter_id)] = [
+            (pd.Timestamp(row.game_date), int(row.is_strikeout))
+            for row in group.sort_values(["game_date", "game_pk", "at_bat_number"]).itertuples(index=False)
+        ]
+    hand_history_lookup: dict[int, list[tuple[pd.Timestamp, int]]] = {}
+    for batter_id, group in history_frame.loc[
+        history_frame["p_throws"].astype(str).str.upper() == str(pitcher_hand).upper()
+    ].groupby("batter", sort=False):
+        hand_history_lookup[int(batter_id)] = [
             (pd.Timestamp(row.game_date), int(row.is_strikeout))
             for row in group.sort_values(["game_date", "game_pk", "at_bat_number"]).itertuples(index=False)
         ]
@@ -70,17 +110,33 @@ def _lineup_override_snapshot(
         total_pas = 0
         total_strikeouts = 0
         batter_k_rates: list[float] = []
-        for batter_id in batter_ids:
-            matchup_history = history_lookup.get(int(batter_id), [])
+        hand_batters_seen = 0
+        hand_k_rates: list[float] = []
+        hand_lefty_k_rates: list[float] = []
+        hand_righty_k_rates: list[float] = []
+        for hitter in normalized_hitters:
+            batter_id = int(hitter["batter"])
+            matchup_history = bvp_history_lookup.get(batter_id, [])
             window_history = [entry for entry in matchup_history if entry[0] >= window_start]
-            if not window_history:
+            if window_history:
+                pa_count = len(window_history)
+                strikeouts = sum(entry[1] for entry in window_history)
+                batters_seen += 1
+                total_pas += pa_count
+                total_strikeouts += strikeouts
+                batter_k_rates.append(strikeouts / pa_count)
+            hand_history = hand_history_lookup.get(batter_id, [])
+            hand_window_history = [entry for entry in hand_history if entry[0] >= window_start]
+            if not hand_window_history:
                 continue
-            pa_count = len(window_history)
-            strikeouts = sum(entry[1] for entry in window_history)
-            batters_seen += 1
-            total_pas += pa_count
-            total_strikeouts += strikeouts
-            batter_k_rates.append(strikeouts / pa_count)
+            hand_pa_count = len(hand_window_history)
+            hand_rate = sum(entry[1] for entry in hand_window_history) / hand_pa_count
+            hand_batters_seen += 1
+            hand_k_rates.append(hand_rate)
+            if hitter.get("stand") == "L":
+                hand_lefty_k_rates.append(hand_rate)
+            elif hitter.get("stand") == "R":
+                hand_righty_k_rates.append(hand_rate)
 
         snapshot[f"lineup_bvp_batters_seen_last_{suffix}"] = float(batters_seen)
         snapshot[f"lineup_bvp_pas_last_{suffix}"] = float(total_pas)
@@ -90,6 +146,16 @@ def _lineup_override_snapshot(
         )
         snapshot[f"lineup_bvp_avg_batter_k_rate_last_{suffix}"] = (
             float(np.mean(batter_k_rates)) if batter_k_rates else np.nan
+        )
+        snapshot[f"lineup_batters_with_pitcher_hand_history_last_{suffix}"] = float(hand_batters_seen)
+        snapshot[f"lineup_avg_batter_k_rate_vs_pitcher_hand_last_{suffix}"] = (
+            float(np.mean(hand_k_rates)) if hand_k_rates else np.nan
+        )
+        snapshot[f"lineup_lefty_batter_k_rate_vs_pitcher_hand_last_{suffix}"] = (
+            float(np.mean(hand_lefty_k_rates)) if hand_lefty_k_rates else np.nan
+        )
+        snapshot[f"lineup_righty_batter_k_rate_vs_pitcher_hand_last_{suffix}"] = (
+            float(np.mean(hand_righty_k_rates)) if hand_righty_k_rates else np.nan
         )
     return snapshot
 
@@ -127,6 +193,8 @@ def _load_cached_statcast_window(start_date: pd.Timestamp, end_date: pd.Timestam
                     "at_bat_number",
                     "pitcher",
                     "batter",
+                    "stand",
+                    "p_throws",
                     "events",
                     "inning_topbot",
                     "home_team",
@@ -186,7 +254,7 @@ def _historical_actual_lineup(
             {
                 "batter": int(row.batter),
                 "name": None,
-                "stand": None,
+                "stand": str(row.stand) if pd.notna(row.stand) else None,
                 "lineup_slot": slot,
             }
         )
@@ -388,11 +456,9 @@ def build_matchup_lineup_context(
         )
 
     pitcher_id = int(pitcher_history.iloc[-1]["pitcher"])
-    batter_ids = [
-        int(hitter["batter"])
-        for hitter in lineup_snapshot.get("hitters", [])
-        if hitter.get("batter") is not None
-    ]
+    pitcher_hand = str(pitcher_history.iloc[-1]["p_throws"])
+    hitters = [dict(hitter) for hitter in lineup_snapshot.get("hitters", []) if hitter.get("batter") is not None]
+    batter_ids = [int(hitter["batter"]) for hitter in hitters]
     history_start = normalized_date - pd.Timedelta(days=max(LINEUP_WINDOWS.values()))
     raw = _load_cached_statcast_window(history_start, normalized_date)
     if raw.empty:
@@ -400,8 +466,7 @@ def build_matchup_lineup_context(
     else:
         pa_history = (
             raw[
-                (raw["pitcher"] == pitcher_id)
-                & (raw["batter"].isin(batter_ids))
+                (raw["batter"].isin(batter_ids))
                 & (pd.to_datetime(raw["game_date"]) < normalized_date)
             ]
             .sort_values(["game_date", "game_pk", "at_bat_number"])
@@ -413,9 +478,13 @@ def build_matchup_lineup_context(
         else:
             pa_history["is_strikeout"] = pa_history["events"].isin(STRIKEOUT_EVENTS).astype(int)
             overrides = _lineup_override_snapshot(
-                batter_ids=batter_ids,
+                hitters=hitters,
                 pitcher_id=pitcher_id,
-                history_frame=pa_history.loc[:, ["game_date", "game_pk", "at_bat_number", "batter", "is_strikeout"]],
+                pitcher_hand=pitcher_hand,
+                history_frame=pa_history.loc[
+                    :,
+                    ["game_date", "game_pk", "at_bat_number", "pitcher", "batter", "p_throws", "is_strikeout"],
+                ],
                 cutoff_date=normalized_date,
             )
 

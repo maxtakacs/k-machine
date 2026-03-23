@@ -229,7 +229,17 @@
               <ul>
                 <li>Side: {{ item.line_comparison.predicted_side|upper }}</li>
                 <li>Edge: {{ "%+.2f"|format(item.line_comparison.predicted_edge) }}</li>
+                <li>Clear prob: {{ "%.1f%%"|format(item.line_comparison.clear_line_probability * 100) if item.line_comparison.clear_line_probability is not none else "N/A" }}</li>
                 <li>Source: {{ item.line_comparison.lookup_mode }}</li>
+              </ul>
+            </article>
+            <article>
+              <p class="summary-label">Fair and EV</p>
+              <ul>
+                <li>Fair over: {{ item.line_comparison.fair_over_price if item.line_comparison.fair_over_price is not none else "N/A" }}</li>
+                <li>Fair under: {{ item.line_comparison.fair_under_price if item.line_comparison.fair_under_price is not none else "N/A" }}</li>
+                <li>Over EV: {{ "%+.3f"|format(item.line_comparison.over_expected_value) if item.line_comparison.over_expected_value is not none else "N/A" }}</li>
+                <li>Under EV: {{ "%+.3f"|format(item.line_comparison.under_expected_value) if item.line_comparison.under_expected_value is not none else "N/A" }}</li>
               </ul>
             </article>
             <article>
@@ -247,6 +257,33 @@
             <p>{{ item.line_comparison.message }}</p>
           </section>
           {% endif %}
+        </section>
+        {% endif %}
+
+        {% if item.common_line_probabilities %}
+        <section class="line-panel">
+          <div class="block-header">
+            <div>
+              <p class="eyebrow">Market Layer</p>
+              <h3>Common line probabilities.</h3>
+            </div>
+            <p class="block-copy">
+              Poisson-based over probabilities and fair prices derived from the point forecast.
+            </p>
+          </div>
+          <div class="summary-grid">
+            {% for probability_row in item.common_line_probabilities[:4] %}
+            <article>
+              <p class="summary-label">{{ "%.1f"|format(probability_row.line) }} line</p>
+              <ul>
+                <li>Over: {{ "%.1f%%"|format(probability_row.over_probability * 100) }}</li>
+                <li>Under: {{ "%.1f%%"|format(probability_row.under_probability * 100) }}</li>
+                <li>Fair over: {{ probability_row.fair_over_price if probability_row.fair_over_price is not none else "N/A" }}</li>
+                <li>Fair under: {{ probability_row.fair_under_price if probability_row.fair_under_price is not none else "N/A" }}</li>
+              </ul>
+            </article>
+            {% endfor %}
+          </div>
         </section>
         {% endif %}
 

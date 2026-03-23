@@ -42,6 +42,105 @@ ATS_EDGE_BUCKETS = [
     {"label": "2.01-4.00", "min_exclusive": 2.0, "max_inclusive": 4.0},
     {"label": "4.01+", "min_exclusive": 4.0, "max_inclusive": None},
 ]
+TEAM_DIVISION_MAP = {
+    "BAL": "AL East",
+    "BOS": "AL East",
+    "NYY": "AL East",
+    "TB": "AL East",
+    "TOR": "AL East",
+    "CWS": "AL Central",
+    "CLE": "AL Central",
+    "DET": "AL Central",
+    "KC": "AL Central",
+    "MIN": "AL Central",
+    "ATH": "AL West",
+    "HOU": "AL West",
+    "LAA": "AL West",
+    "SEA": "AL West",
+    "TEX": "AL West",
+    "ATL": "NL East",
+    "MIA": "NL East",
+    "NYM": "NL East",
+    "PHI": "NL East",
+    "WSH": "NL East",
+    "CHC": "NL Central",
+    "CIN": "NL Central",
+    "MIL": "NL Central",
+    "PIT": "NL Central",
+    "STL": "NL Central",
+    "AZ": "NL West",
+    "COL": "NL West",
+    "LAD": "NL West",
+    "SD": "NL West",
+    "SF": "NL West",
+}
+PITCHER_VS_OPPONENT_SAMPLE_FEATURES = [
+    "pitcher_vs_opp_starts_last_365d",
+    "pitcher_vs_opp_starts_last_730d",
+]
+PITCHER_VS_OPPONENT_RAW_AVERAGE_FEATURES = [
+    "pitcher_vs_opp_avg_strikeouts_last_365d",
+    "pitcher_vs_opp_avg_strikeouts_last_730d",
+    "pitcher_vs_opp_avg_k_rate_last_365d",
+    "pitcher_vs_opp_avg_k_rate_last_730d",
+]
+PITCHER_VS_OPPONENT_SHRINKAGE_FEATURES = [
+    "pitcher_vs_opp_shrunk_strikeouts_last_365d",
+    "pitcher_vs_opp_shrunk_strikeouts_last_730d",
+    "pitcher_vs_opp_shrunk_k_rate_last_365d",
+    "pitcher_vs_opp_shrunk_k_rate_last_730d",
+]
+PITCHER_VS_OPPONENT_RECENCY_FEATURES = [
+    "pitcher_vs_opp_prev_strikeouts",
+    "pitcher_vs_opp_days_since_last",
+]
+PITCHER_VS_OPPONENT_ALL_FEATURES = (
+    PITCHER_VS_OPPONENT_SAMPLE_FEATURES
+    + PITCHER_VS_OPPONENT_RAW_AVERAGE_FEATURES
+    + PITCHER_VS_OPPONENT_SHRINKAGE_FEATURES
+    + PITCHER_VS_OPPONENT_RECENCY_FEATURES
+)
+PITCHER_HANDEDNESS_SPLIT_FEATURES = [
+    "pitcher_k_rate_vs_lhh_last_5",
+    "pitcher_k_rate_vs_rhh_last_5",
+    "pitcher_pas_vs_lhh_last_5",
+    "pitcher_pas_vs_rhh_last_5",
+]
+LINEUP_COMPOSITION_FEATURES = [
+    "lineup_lefty_share",
+    "lineup_righty_share",
+    "lineup_batters_with_pitcher_hand_history_last_365d",
+    "lineup_batters_with_pitcher_hand_history_last_730d",
+    "lineup_avg_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_avg_batter_k_rate_vs_pitcher_hand_last_730d",
+    "lineup_lefty_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_lefty_batter_k_rate_vs_pitcher_hand_last_730d",
+    "lineup_righty_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_righty_batter_k_rate_vs_pitcher_hand_last_730d",
+]
+HANDEDNESS_MATCHUP_FEATURES = [
+    "opp_location_k_rate_vs_hand",
+    "matchup_weighted_pitcher_k_rate_last_5",
+]
+HANDEDNESS_TRACK_FEATURES = (
+    PITCHER_HANDEDNESS_SPLIT_FEATURES
+    + LINEUP_COMPOSITION_FEATURES
+    + HANDEDNESS_MATCHUP_FEATURES
+)
+WORKLOAD_EFFICIENCY_FEATURES = [
+    "pitcher_innings_pitched_last_5",
+    "pitcher_strikeouts_per_inning_last_5",
+    "pitcher_pitches_per_inning_last_5",
+    "pitcher_pitches_per_batter_last_5",
+]
+WORKLOAD_LEASH_FEATURES = [
+    "pitcher_last_inning_reached_last_5",
+    "pitcher_max_pitches_last_5",
+    "pitcher_removed_mid_inning_rate_last_5",
+    "pitcher_workload_stress_last_3",
+    "pitcher_expected_outs_last_5",
+]
+WORKLOAD_TRACK_FEATURES = WORKLOAD_EFFICIENCY_FEATURES + WORKLOAD_LEASH_FEATURES
 BASELINE_FEATURES = [
     "home_start",
     "month",
@@ -83,14 +182,6 @@ BASELINE_FEATURES = [
     "opp_home_k_rate_vs_hand",
     "opp_away_k_rate",
     "opp_away_k_rate_vs_hand",
-    "pitcher_vs_opp_starts_last_365d",
-    "pitcher_vs_opp_starts_last_730d",
-    "pitcher_vs_opp_avg_strikeouts_last_365d",
-    "pitcher_vs_opp_avg_strikeouts_last_730d",
-    "pitcher_vs_opp_avg_k_rate_last_365d",
-    "pitcher_vs_opp_avg_k_rate_last_730d",
-    "pitcher_vs_opp_prev_strikeouts",
-    "pitcher_vs_opp_days_since_last",
 ]
 
 EXPANDED_OPPONENT_FEATURES = [
@@ -153,6 +244,16 @@ LINEUP_MATCHUP_FEATURES = [
     "lineup_bvp_strikeouts_last_730d",
     "lineup_bvp_k_rate_last_730d",
     "lineup_bvp_avg_batter_k_rate_last_730d",
+    "lineup_lefty_share",
+    "lineup_righty_share",
+    "lineup_batters_with_pitcher_hand_history_last_365d",
+    "lineup_batters_with_pitcher_hand_history_last_730d",
+    "lineup_avg_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_avg_batter_k_rate_vs_pitcher_hand_last_730d",
+    "lineup_lefty_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_lefty_batter_k_rate_vs_pitcher_hand_last_730d",
+    "lineup_righty_batter_k_rate_vs_pitcher_hand_last_365d",
+    "lineup_righty_batter_k_rate_vs_pitcher_hand_last_730d",
 ]
 
 SOURCE_DATE_RANGE = {
@@ -592,6 +693,62 @@ FEATURE_CATALOG = {
             "Average left-handed batter share across the last 5 starts.",
         ),
     ],
+    "Pitcher Handedness Splits": [
+        (
+            "pitcher_k_rate_vs_lhh_last_5",
+            "Average strikeout rate against left-handed hitters across the last 5 starts.",
+        ),
+        (
+            "pitcher_k_rate_vs_rhh_last_5",
+            "Average strikeout rate against right-handed hitters across the last 5 starts.",
+        ),
+        (
+            "pitcher_pas_vs_lhh_last_5",
+            "Average plate appearances faced from left-handed hitters across the last 5 starts.",
+        ),
+        (
+            "pitcher_pas_vs_rhh_last_5",
+            "Average plate appearances faced from right-handed hitters across the last 5 starts.",
+        ),
+    ],
+    "Pitcher Workload and Leash": [
+        (
+            "pitcher_innings_pitched_last_5",
+            "Average innings pitched across the last 5 starts.",
+        ),
+        (
+            "pitcher_strikeouts_per_inning_last_5",
+            "Average strikeouts per inning across the last 5 starts.",
+        ),
+        (
+            "pitcher_pitches_per_inning_last_5",
+            "Average pitches per inning across the last 5 starts.",
+        ),
+        (
+            "pitcher_pitches_per_batter_last_5",
+            "Average pitches per batter faced across the last 5 starts.",
+        ),
+        (
+            "pitcher_last_inning_reached_last_5",
+            "Average final inning reached across the last 5 starts.",
+        ),
+        (
+            "pitcher_max_pitches_last_5",
+            "Highest pitch count reached in the last 5 starts.",
+        ),
+        (
+            "pitcher_removed_mid_inning_rate_last_5",
+            "Share of the last 5 starts that ended with the pitcher removed before the inning was completed.",
+        ),
+        (
+            "pitcher_workload_stress_last_3",
+            "Recent pitch-count burden from the prior 3 starts, scaled by the current rest window.",
+        ),
+        (
+            "pitcher_expected_outs_last_5",
+            "Heuristic expected outs for the upcoming start based on recent innings, pitch ceiling, rest, and removal patterns.",
+        ),
+    ],
     "Pitch Mix": [
         ("pitcher_ff_share_last_5", "Average four-seam usage share across the last 5 starts."),
         ("pitcher_si_share_last_5", "Average sinker usage share across the last 5 starts."),
@@ -743,6 +900,22 @@ FEATURE_CATALOG = {
             "pitcher_vs_opp_avg_k_rate_last_730d",
             "Average strikeout rate by this pitcher against this opponent in the last 730 days.",
         ),
+        (
+            "pitcher_vs_opp_shrunk_strikeouts_last_365d",
+            "Last-365-day pitcher-vs-opponent strikeout average, regressed toward the pitcher's own last-365-day baseline.",
+        ),
+        (
+            "pitcher_vs_opp_shrunk_strikeouts_last_730d",
+            "Last-730-day pitcher-vs-opponent strikeout average, regressed toward the pitcher's own last-730-day baseline.",
+        ),
+        (
+            "pitcher_vs_opp_shrunk_k_rate_last_365d",
+            "Last-365-day pitcher-vs-opponent strikeout rate, regressed toward the pitcher's own last-365-day baseline.",
+        ),
+        (
+            "pitcher_vs_opp_shrunk_k_rate_last_730d",
+            "Last-730-day pitcher-vs-opponent strikeout rate, regressed toward the pitcher's own last-730-day baseline.",
+        ),
         ("pitcher_vs_opp_prev_strikeouts", "Most recent strikeout total against this opponent."),
         ("pitcher_vs_opp_days_since_last", "Days since the pitcher last faced this opponent."),
     ],
@@ -786,6 +959,54 @@ FEATURE_CATALOG = {
         (
             "lineup_bvp_avg_batter_k_rate_last_730d",
             "Average hitter-level strikeout rate against the pitcher across that day's starting lineup in the last 730 days.",
+        ),
+        (
+            "lineup_lefty_share",
+            "Projected share of the lineup expected to bat left-handed against that pitcher.",
+        ),
+        (
+            "lineup_righty_share",
+            "Projected share of the lineup expected to bat right-handed against that pitcher.",
+        ),
+        (
+            "lineup_batters_with_pitcher_hand_history_last_365d",
+            "Number of hitters in the lineup with prior plate appearances against pitchers of this hand in the last 365 days.",
+        ),
+        (
+            "lineup_batters_with_pitcher_hand_history_last_730d",
+            "Number of hitters in the lineup with prior plate appearances against pitchers of this hand in the last 730 days.",
+        ),
+        (
+            "lineup_avg_batter_k_rate_vs_pitcher_hand_last_365d",
+            "Average hitter strikeout rate versus pitchers of this hand across the lineup in the last 365 days.",
+        ),
+        (
+            "lineup_avg_batter_k_rate_vs_pitcher_hand_last_730d",
+            "Average hitter strikeout rate versus pitchers of this hand across the lineup in the last 730 days.",
+        ),
+        (
+            "lineup_lefty_batter_k_rate_vs_pitcher_hand_last_365d",
+            "Average strikeout rate versus pitchers of this hand among left-handed lineup hitters in the last 365 days.",
+        ),
+        (
+            "lineup_lefty_batter_k_rate_vs_pitcher_hand_last_730d",
+            "Average strikeout rate versus pitchers of this hand among left-handed lineup hitters in the last 730 days.",
+        ),
+        (
+            "lineup_righty_batter_k_rate_vs_pitcher_hand_last_365d",
+            "Average strikeout rate versus pitchers of this hand among right-handed lineup hitters in the last 365 days.",
+        ),
+        (
+            "lineup_righty_batter_k_rate_vs_pitcher_hand_last_730d",
+            "Average strikeout rate versus pitchers of this hand among right-handed lineup hitters in the last 730 days.",
+        ),
+        (
+            "opp_location_k_rate_vs_hand",
+            "Opponent strikeout rate for the relevant home or away context against the same pitcher handedness.",
+        ),
+        (
+            "matchup_weighted_pitcher_k_rate_last_5",
+            "Pitcher split strikeout rate across the last 5 starts, weighted by the lineup's expected handedness mix.",
         ),
     ],
 }
