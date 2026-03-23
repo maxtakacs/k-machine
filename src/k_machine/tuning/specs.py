@@ -218,6 +218,7 @@ def save_spec(
     artifact_strategy: str | None = None,
     promoted_from: str | None = None,
     promoted_at: str | None = None,
+    extra_fields: dict[str, object] | None = None,
 ) -> Path:
     ensure_default_specs()
     cleaned_name = _sanitize_spec_name(name)
@@ -244,6 +245,11 @@ def save_spec(
         "promoted_from": promoted_from,
         "promoted_at": promoted_at,
     }
+    if extra_fields:
+        for key, value in extra_fields.items():
+            if key in payload:
+                continue
+            payload[key] = value
     path.write_text(json.dumps(payload, indent=2), encoding="ascii")
     return path
 

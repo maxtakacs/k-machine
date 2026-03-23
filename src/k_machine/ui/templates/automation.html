@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+
+{% block title %}K-Machine Automation{% endblock %}
+
+{% block body %}
+<main class="page-shell single-column">
+  <section class="hero-panel compact-hero">
+    <p class="eyebrow">Automation</p>
+    <h1>Daily line pulls.</h1>
+    <p class="hero-copy">
+      Manage the packaged app's internal daily strikeout-line pull schedule. This uses a local macOS launch agent and stores its state inside the app.
+    </p>
+    <div class="meta-strip">
+      <div>
+        <span class="meta-label">Scheduler</span>
+        <strong>{{ "Enabled" if automation_settings.enabled and automation_launch_agent_installed else "Disabled" }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Next run</span>
+        <strong>{{ automation_next_run_at or "Not scheduled" }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">API key</span>
+        <strong>{{ masked_odds_api_key or "Missing" }}</strong>
+      </div>
+    </div>
+  </section>
+
+  {% if automation_message %}
+  <section class="message">
+    <strong>Automation</strong>
+    <p>{{ automation_message }}</p>
+  </section>
+  {% endif %}
+
+  {% if automation_error %}
+  <section class="message error">
+    <strong>Automation</strong>
+    <p>{{ automation_error }}</p>
+  </section>
+  {% endif %}
+
+  <section class="app-panel wide-panel">
+    <div class="panel-block no-divider">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Key Management</p>
+          <h2>Odds API access.</h2>
+        </div>
+        <p class="block-copy">
+          If you want to use the internal automation features of the K-Machine app, you'll need to provide an Odds API key here. You can get an API key by signing up at <a href="https://the-odds-api.com/" target="_blank">the-odds-api.com</a>. Once you have your key, paste it in the field below and save it. The app will store it securely for use in automation tasks.
+        </p>
+      </div>
+
+      <div class="automation-grid">
+        <form class="load-form automation-form" method="post" action="{{ url_for('save_api_key_route') }}">
+          <input type="hidden" name="return_to" value="{{ current_return_to }}">
+          <label>
+            <span>{{ "Replace Stored Key" if odds_api_key_present else "Save New Key" }}</span>
+            <input type="password" name="odds_api_key" placeholder="Paste your Odds API key" autocomplete="off">
+          </label>
+          <button type="submit">{{ "Replace Key" if odds_api_key_present else "Save Key" }}</button>
+        </form>
+
+        <form class="load-form automation-form" method="post" action="{{ url_for('clear_api_key_route') }}">
+          <input type="hidden" name="return_to" value="{{ current_return_to }}">
+          <label>
+            <span>Stored Key</span>
+            <input type="text" value="{{ masked_odds_api_key or 'No key stored' }}" disabled>
+          </label>
+          <button class="secondary-button destructive-button" type="submit" {% if not odds_api_key_present %}disabled{% endif %}>Clear Key</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Daily Schedule</p>
+          <h2>Internal local automation.</h2>
+        </div>
+        <p class="block-copy">
+          Enable a daily line pull that runs from the installed app itself using a per-user `launchd` agent on this Mac.
+        </p>
+      </div>
+
+      <form class="load-form automation-form" method="post" action="{{ url_for('configure_automation_route') }}">
+        <label class="checkbox-row inline-checkbox">
+          <input type="checkbox" name="automation_enabled" {% if automation_settings.enabled and automation_launch_agent_installed %}checked{% endif %}>
+          <span>Enable daily pull</span>
+        </label>
+        <label>
+          <span>Hour</span>
+          <input type="number" name="automation_hour" min="0" max="23" value="{{ automation_settings.hour }}">
+        </label>
+        <label>
+          <span>Minute</span>
+          <input type="number" name="automation_minute" min="0" max="59" value="{{ automation_settings.minute }}">
+        </label>
+        <button type="submit">Save Schedule</button>
+      </form>
+
+      <div class="summary-grid">
+        <article>
+          <p class="summary-label">Current State</p>
+          <ul>
+            <li>Enabled: {{ "yes" if automation_settings.enabled else "no" }}</li>
+            <li>Launch agent installed: {{ "yes" if automation_launch_agent_installed else "no" }}</li>
+            <li>Next run: {{ automation_next_run_at or "not scheduled" }}</li>
+          </ul>
+        </article>
+        <article>
+          <p class="summary-label">Last Run</p>
+          <ul>
+            <li>Ran at: {{ automation_settings.last_run_at or "never" }}</li>
+            <li>Result: {{ automation_settings.last_result or "n/a" }}</li>
+            <li>Error: {{ automation_settings.last_error or "none" }}</li>
+          </ul>
+        </article>
+        <article>
+          <p class="summary-label">Agent File</p>
+          <ul>
+            <li>Status: {{ "installed" if automation_launch_agent_installed else "not installed" }}</li>
+            <li>Path: {{ automation_launch_agent_path }}</li>
+            <li>Source: local macOS launchd</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Manual Run</p>
+          <h2>Test the pull now.</h2>
+        </div>
+        <p class="block-copy">
+          Run the same internal line-pull task immediately to verify the stored API key and local schedule behavior.
+        </p>
+      </div>
+
+      <form class="load-form automation-form" method="post" action="{{ url_for('automation_run_now_route') }}">
+        <label>
+          <span>Game Date</span>
+          <input type="date" name="game_date" value="{{ today }}">
+        </label>
+        <button type="submit">Run Daily Pull Now</button>
+      </form>
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Recent Runs</p>
+          <h2>Automation history.</h2>
+        </div>
+        <p class="block-copy">
+          The most recent local automation results are stored in app settings so you can see whether daily pulls are succeeding.
+        </p>
+      </div>
+
+      <div class="table-shell">
+        <table class="slate-table spec-table">
+          <thead>
+            <tr>
+              <th>Run At</th>
+              <th>Status</th>
+              <th>Date</th>
+              <th>Quotes</th>
+              <th>API Calls</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for entry in automation_run_log %}
+            <tr>
+              <td>{{ entry.run_at }}</td>
+              <td>{{ "Success" if entry.result.success else "Failed" }}</td>
+              <td>{{ entry.result.date }}</td>
+              <td>{{ entry.result.quotes_saved }}</td>
+              <td>{{ entry.result.api_requests_made }}</td>
+              <td>{{ entry.result.message }}</td>
+            </tr>
+            {% endfor %}
+            {% if not automation_run_log %}
+            <tr>
+              <td colspan="6">No automation runs recorded yet.</td>
+            </tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+{% endblock %}

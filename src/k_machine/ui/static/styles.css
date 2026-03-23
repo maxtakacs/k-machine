@@ -105,6 +105,39 @@ button {
   padding-bottom: 40px;
 }
 
+.global-api-banner {
+  width: var(--content-width);
+  margin: 24px auto 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.9fr);
+  gap: 18px;
+  padding: 20px 22px;
+  border: 1px solid rgba(195, 154, 99, 0.34);
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, rgba(43, 33, 22, 0.92), rgba(24, 20, 16, 0.9));
+  box-shadow: var(--shadow-soft);
+}
+
+.global-api-copy {
+  display: grid;
+  gap: 8px;
+}
+
+.global-api-copy h2 {
+  font-size: clamp(1.6rem, 2.8vw, 2.3rem);
+}
+
+.global-api-copy p:last-child {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.global-api-form {
+  display: grid;
+  gap: 14px;
+}
+
 .topbar-shell {
   position: sticky;
   top: 0;
@@ -554,6 +587,7 @@ button {
 .slate-form label,
 .tuner-toolbar label,
 .load-form label,
+.global-api-form label,
 .model-parameter-grid label {
   display: grid;
   gap: 8px;
@@ -564,6 +598,7 @@ button {
 .slate-form label > span,
 .tuner-toolbar label > span,
 .load-form label > span,
+.global-api-form label > span,
 .model-parameter-grid label > span,
 .checkbox-group legend {
   font-family: var(--font-mono);
@@ -581,8 +616,11 @@ button {
 .slate-form button,
 .tuner-toolbar input,
 .tuner-toolbar select,
+.load-form input,
 .load-form select,
 .load-form button,
+.global-api-form input,
+.global-api-form button,
 .feature-impact-refresh-form button,
 .tuner-actions button,
 .spec-action-form button,
@@ -600,7 +638,9 @@ button {
 .slate-form select,
 .tuner-toolbar input,
 .tuner-toolbar select,
+.load-form input,
 .load-form select,
+.global-api-form input,
 .spec-action-form input[type="text"] {
   width: 100%;
   padding: 14px 16px;
@@ -631,7 +671,9 @@ button {
 .slate-form select:focus,
 .tuner-toolbar input:focus,
 .tuner-toolbar select:focus,
+.load-form input:focus,
 .load-form select:focus,
+.global-api-form input:focus,
 .spec-action-form input[type="text"]:focus {
   outline: none;
   border-color: rgba(216, 226, 236, 0.34);
@@ -643,6 +685,7 @@ button {
 
 .predict-form button,
 .slate-form button,
+.global-api-form button,
 .feature-impact-refresh-form button,
 .tuner-actions button,
 .load-form button,
@@ -669,6 +712,7 @@ button {
 
 .predict-form button:hover,
 .slate-form button:hover,
+.global-api-form button:hover,
 .feature-impact-refresh-form button:hover,
 .tuner-actions button:hover,
 .load-form button:hover,
@@ -677,6 +721,7 @@ button {
 .matchup-actions button:hover,
 .predict-form button:focus-visible,
 .slate-form button:focus-visible,
+.global-api-form button:focus-visible,
 .feature-impact-refresh-form button:focus-visible,
 .tuner-actions button:focus-visible,
 .load-form button:focus-visible,
@@ -1456,6 +1501,23 @@ button {
   align-items: end;
 }
 
+.import-form,
+.automation-form {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.global-api-form button,
+.import-form button,
+.automation-form button {
+  justify-self: start;
+}
+
+.automation-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
 .compact-banner {
   margin-top: 0;
 }
@@ -1599,6 +1661,7 @@ button {
 
   .hero-grid,
   .tuner-overview-grid,
+  .global-api-banner,
   .block-header,
   .result-header,
   .leaderboard-empty-state {
@@ -1640,6 +1703,7 @@ button {
   .predict-form,
   .slate-custom-form,
   .tuner-toolbar,
+  .automation-grid,
   .feature-impact-columns,
   .feature-impact-meta,
   .leaderboard-bucket-grid,
@@ -1697,6 +1761,7 @@ button {
   }
 
   .load-form,
+  .global-api-form,
   .slate-result-toolbar,
   .matchup-actions,
   .tuner-actions,

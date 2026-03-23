@@ -29,6 +29,7 @@ __pycache__/
 
 # Local runtime data
 data/
+settings/
 
 # Generated model artifacts
 models/*.joblib
@@ -43,6 +44,9 @@ models/specs/*.metadata.json
 outputs/*
 !outputs/h2o_automl_step6a.json
 artifacts/
+build/
+dist/
+K-Machine.spec
 
 # Local feature tuner state / experiment specs
 feature_specs/*.json

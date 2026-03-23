@@ -25,11 +25,43 @@
           <a class="{% if active_page == 'archive' %}active{% endif %}" href="{{ url_for('archive_page') }}">Archive</a>
           <a class="{% if active_page == 'backtests' %}active{% endif %}" href="{{ url_for('backtests_page') }}">Backtests</a>
           <a class="{% if active_page == 'model_tuner' %}active{% endif %}" href="{{ url_for('model_tuner_page') }}">Model Tuner</a>
+          <a class="{% if active_page == 'automation' %}active{% endif %}" href="{{ url_for('automation_page') }}">Automation</a>
           <a class="{% if active_page == 'leaderboard' %}active{% endif %}" href="{{ url_for('leaderboard_page') }}">Leaderboard</a>
         </div>
       </nav>
     </header>
     <div class="page-frame">
+      {% if not odds_api_key_present %}
+      <section class="global-api-banner">
+        <div class="global-api-copy">
+          <p class="eyebrow">Setup</p>
+          <h2>Save your Odds API key.</h2>
+          <p>
+            Live strikeout line pulls are disabled until a key is stored inside the app. You can still use the rest of the model without it.
+          </p>
+        </div>
+        <form class="global-api-form" method="post" action="{{ url_for('save_api_key_route') }}">
+          <input type="hidden" name="return_to" value="{{ current_return_to }}">
+          <label>
+            <span>Odds API Key</span>
+            <input type="password" name="odds_api_key" placeholder="Paste your API key" autocomplete="off">
+          </label>
+          <button type="submit">Save Key</button>
+        </form>
+      </section>
+      {% endif %}
+      {% if settings_message %}
+      <section class="message">
+        <strong>Settings</strong>
+        <p>{{ settings_message }}</p>
+      </section>
+      {% endif %}
+      {% if settings_error %}
+      <section class="message error">
+        <strong>Settings</strong>
+        <p>{{ settings_error }}</p>
+      </section>
+      {% endif %}
       {% block body %}{% endblock %}
     </div>
     <script src="{{ url_for('static', filename='nav.js') }}"></script>

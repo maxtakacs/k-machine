@@ -350,6 +350,22 @@
           </p>
         </div>
 
+        <form class="load-form import-form" method="post" action="{{ url_for('model_tuner_import') }}" enctype="multipart/form-data">
+          <label>
+            <span>Import JSON Spec</span>
+            <input type="file" name="spec_file" accept="application/json,.json">
+          </label>
+          <label>
+            <span>Rename On Import</span>
+            <input type="text" name="import_name" placeholder="Optional override name">
+          </label>
+          <label class="checkbox-row inline-checkbox">
+            <input type="checkbox" name="import_overwrite_existing">
+            <span>Overwrite existing spec if names match</span>
+          </label>
+          <button class="secondary-button" type="submit">Import Spec</button>
+        </form>
+
         <form class="load-form" method="post" action="{{ url_for('model_tuner_compare') }}">
           <label>
             <span>Compare Left</span>

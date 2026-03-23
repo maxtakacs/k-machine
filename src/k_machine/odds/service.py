@@ -13,6 +13,7 @@ import requests
 from k_machine.config import ATS_EDGE_THRESHOLDS, MLB_TEAM_ALIASES
 from k_machine.features.baseline import resolve_pitcher_name
 from k_machine.odds.cache import load_line_cache, load_selected_lines, persist_line_quotes
+from k_machine.settings import odds_api_key
 from k_machine.odds.market import (
     build_market_probability_summary,
     summarize_market_frame,
@@ -339,6 +340,9 @@ def _resolve_event_team_code(team_name: str) -> str | None:
 
 
 def _odds_api_key() -> str | None:
+    stored_key = odds_api_key()
+    if stored_key is not None:
+        return stored_key
     value = os.environ.get("ODDS_API_KEY", "").strip()
     return value or None
 

@@ -1,16 +1,26 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
-import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
 from flask import Flask, Response, redirect, render_template, request, url_for
 
+from k_machine.analysis.feature_impact import (
+    DEFAULT_FEATURE_IMPACT_CSV_PATH,
+    DEFAULT_FEATURE_IMPACT_JSON_PATH,
+    generate_feature_impact_report,
+)
+from k_machine.automation.line_pull import run_daily_line_pull
+from k_machine.automation.scheduler import (
+    LAUNCH_AGENT_PATH,
+    install_launch_agent,
+    launch_agent_installed,
+    remove_launch_agent,
+)
 from k_machine.archive.reporting import save_prediction_review_bundle
 from k_machine.archive.service import (
     build_prediction_archive_review,
@@ -41,6 +51,15 @@ from k_machine.odds.service import (
 )
 from k_machine.predict.service import load_model_bundle, predict_matchup
 from k_machine.runtime.sync import ensure_runtime_current
+from k_machine.settings import (
+    clear_odds_api_key,
+    effective_odds_api_key,
+    effective_odds_api_key_present,
+    load_automation_run_log,
+    load_line_pull_automation_settings,
+    odds_api_key,
+    set_odds_api_key,
+)
 from k_machine.slate.reporting import save_slate_report_bundle, slate_report_csv_bytes, slate_report_json_bytes
 from k_machine.slate.service import preview_daily_slate, project_daily_slate
 from k_machine.tuning.specs import (
@@ -64,12 +83,10 @@ from k_machine.tuning.specs import (
 
 
 MODULE_DIR = Path(__file__).resolve().parent
-ROOT_DIR = MODULE_DIR.parents[2]
 TEMPLATE_DIR = MODULE_DIR / "templates"
 STATIC_DIR = MODULE_DIR / "static"
-FEATURE_IMPACT_REPORT_PATH = ROOT_DIR / "outputs" / "extensive_feature_impact_report.json"
-FEATURE_IMPACT_REPORT_CSV_PATH = ROOT_DIR / "outputs" / "extensive_feature_impact_report.csv"
-FEATURE_IMPACT_SCRIPT_PATH = ROOT_DIR / "scripts" / "strikeout_feature_analysis.py"
+FEATURE_IMPACT_REPORT_PATH = DEFAULT_FEATURE_IMPACT_JSON_PATH
+FEATURE_IMPACT_REPORT_CSV_PATH = DEFAULT_FEATURE_IMPACT_CSV_PATH
 TEAM_PRIMARY_COLORS = {
     "ATH": "#003831",
     "ATL": "#CE1141",
@@ -265,38 +282,84 @@ def create_app() -> Flask:
         }
 
     def refresh_feature_impact_report() -> dict:
-        env = os.environ.copy()
-        python_path = str(ROOT_DIR / "src")
-        existing_python_path = env.get("PYTHONPATH", "").strip()
-        env["PYTHONPATH"] = (
-            python_path if not existing_python_path else f"{python_path}{os.pathsep}{existing_python_path}"
+        generate_feature_impact_report(
+            spec_name="active",
+            output_path=FEATURE_IMPACT_REPORT_PATH,
+            csv_path=FEATURE_IMPACT_REPORT_CSV_PATH,
         )
-        completed = subprocess.run(
-            [
-                sys.executable,
-                str(FEATURE_IMPACT_SCRIPT_PATH),
-                "--spec-name",
-                "active",
-                "--output-path",
-                str(FEATURE_IMPACT_REPORT_PATH),
-                "--csv-path",
-                str(FEATURE_IMPACT_REPORT_CSV_PATH),
-            ],
-            cwd=ROOT_DIR,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if completed.returncode != 0:
-            stderr = completed.stderr.strip()
-            stdout = completed.stdout.strip()
-            detail = stderr or stdout or "Unknown feature-impact refresh failure."
-            raise RuntimeError(f"Feature-impact refresh failed: {detail}")
         snapshot = load_feature_impact_snapshot()
         if snapshot is None:
             raise RuntimeError("Feature-impact refresh completed but no report was written.")
         return snapshot
+
+    def masked_odds_api_key() -> str | None:
+        stored_key = odds_api_key()
+        if stored_key is None:
+            return "Environment variable" if effective_odds_api_key() else None
+        if len(stored_key) <= 8:
+            return "*" * len(stored_key)
+        return f"{stored_key[:4]}{'*' * max(4, len(stored_key) - 8)}{stored_key[-4:]}"
+
+    def current_return_to() -> str:
+        query_string = request.query_string.decode("utf-8").strip()
+        return f"{request.path}?{query_string}" if query_string else request.path
+
+    def _clean_return_to(candidate: str | None) -> str:
+        raw_value = (candidate or "").strip()
+        if not raw_value:
+            return url_for("index")
+        parts = urlsplit(raw_value)
+        if parts.scheme or parts.netloc:
+            return url_for("index")
+        normalized_path = parts.path or "/"
+        if not normalized_path.startswith("/"):
+            normalized_path = f"/{normalized_path}"
+        return urlunsplit(("", "", normalized_path, parts.query, ""))
+
+    def redirect_with_notice(
+        *,
+        return_to: str | None = None,
+        settings_message: str | None = None,
+        settings_error: str | None = None,
+        automation_message: str | None = None,
+        automation_error: str | None = None,
+    ) -> Response:
+        destination = _clean_return_to(return_to)
+        parts = urlsplit(destination)
+        query = {
+            key: value
+            for key, value in parse_qsl(parts.query, keep_blank_values=False)
+            if key not in {"settings_message", "settings_error", "automation_message", "automation_error"}
+        }
+        if settings_message:
+            query["settings_message"] = settings_message
+        if settings_error:
+            query["settings_error"] = settings_error
+        if automation_message:
+            query["automation_message"] = automation_message
+        if automation_error:
+            query["automation_error"] = automation_error
+        target = urlunsplit(("", "", parts.path, urlencode(query), ""))
+        return redirect(target)
+
+    def next_automation_run_display(automation_settings: dict, *, installed: bool) -> str | None:
+        if not automation_settings.get("enabled") or not installed:
+            return None
+        now = pd.Timestamp.now().floor("min")
+        scheduled = now.replace(
+            hour=int(automation_settings.get("hour", 9)),
+            minute=int(automation_settings.get("minute", 0)),
+            second=0,
+            microsecond=0,
+        )
+        if scheduled <= now:
+            scheduled += pd.Timedelta(days=1)
+        return scheduled.strftime("%Y-%m-%d %H:%M")
+
+    def live_line_pull_requires_key(*, game_date: pd.Timestamp, compare_to_line: bool) -> bool:
+        normalized_game_date = pd.to_datetime(game_date).normalize()
+        today = pd.Timestamp.today().normalize()
+        return bool(compare_to_line and normalized_game_date >= today and not effective_odds_api_key_present())
 
     def base_context() -> dict:
         active_spec = load_spec()
@@ -305,6 +368,8 @@ def create_app() -> Flask:
         saved_specs = current_saved_specs()
         selected_spec_names = [active_spec_name]
         archive_rows = load_prediction_archive()
+        automation_settings = load_line_pull_automation_settings()
+        automation_installed = launch_agent_installed()
         latest_archive_date = app_state.source_max_date
         if archive_rows:
             latest_archive_date = max(
@@ -316,6 +381,7 @@ def create_app() -> Flask:
             "pitchers": app_state.pitchers,
             "teams": app_state.teams,
             "today": pd.Timestamp.today().strftime("%Y-%m-%d"),
+            "current_return_to": current_return_to(),
             "source_max_date": app_state.source_max_date.strftime("%Y-%m-%d"),
             "sync_message": app_state.sync_message,
             "result": None,
@@ -396,6 +462,17 @@ def create_app() -> Flask:
             "spec_comparison": None,
             "leaderboard_result": None,
             "feature_impact_snapshot": load_feature_impact_snapshot(),
+            "odds_api_key_present": effective_odds_api_key_present(),
+            "masked_odds_api_key": masked_odds_api_key(),
+            "settings_message": request.args.get("settings_message"),
+            "settings_error": request.args.get("settings_error"),
+            "automation_settings": automation_settings,
+            "automation_launch_agent_installed": automation_installed,
+            "automation_launch_agent_path": str(LAUNCH_AGENT_PATH),
+            "automation_next_run_at": next_automation_run_display(automation_settings, installed=automation_installed),
+            "automation_run_log": load_automation_run_log(),
+            "automation_message": request.args.get("automation_message"),
+            "automation_error": request.args.get("automation_error"),
         }
 
     def render_home(context: dict) -> str:
@@ -417,6 +494,11 @@ def create_app() -> Flask:
         payload = dict(context)
         payload["active_page"] = "leaderboard"
         return render_template("leaderboard.html", **payload)
+
+    def render_automation(context: dict) -> str:
+        payload = dict(context)
+        payload["active_page"] = "automation"
+        return render_template("automation.html", **payload)
 
     def render_backtests(context: dict) -> str:
         payload = dict(context)
@@ -505,6 +587,12 @@ def create_app() -> Flask:
                 and line_comparison_allowed_for_date(selected_date)
             )
             context["slate_form"]["compare_to_line"] = compare_to_line
+        if live_line_pull_requires_key(game_date=selected_date, compare_to_line=compare_to_line):
+            compare_to_line = False
+            context["slate_form"]["compare_to_line"] = False
+            context["settings_error"] = (
+                "Save an Odds API key before requesting live strikeout lines."
+            )
 
         sync_result = ensure_runtime_current(requested_spec_names=requested_spec_names)
         context["sync_message"] = sync_result.message
@@ -621,6 +709,10 @@ def create_app() -> Flask:
     def model_tuner_page() -> str:
         return render_tuner(base_context())
 
+    @app.get("/automation")
+    def automation_page() -> str:
+        return render_automation(base_context())
+
     @app.get("/leaderboard")
     def leaderboard_page() -> str:
         context = base_context()
@@ -717,6 +809,11 @@ def create_app() -> Flask:
         try:
             cutoff_date = pd.to_datetime(form["cutoff_date"])
             compare_to_line = form["compare_to_line"] and line_comparison_allowed_for_date(cutoff_date)
+            if live_line_pull_requires_key(game_date=cutoff_date, compare_to_line=compare_to_line):
+                compare_to_line = False
+                context["settings_error"] = (
+                    "Save an Odds API key before requesting live strikeout lines."
+                )
             context["form"]["compare_to_line"] = compare_to_line
             if cutoff_date > app_state.source_max_date:
                 context["warning"] = (
@@ -1199,6 +1296,84 @@ def create_app() -> Flask:
             context["error"] = str(exc)
         return render_tuner(context)
 
+    @app.post("/model-tuner/import")
+    def model_tuner_import() -> str:
+        context = base_context()
+        try:
+            spec_file = request.files.get("spec_file")
+            if spec_file is None or not spec_file.filename:
+                raise ValueError("Choose a JSON spec file to import.")
+            raw_payload = json.loads(spec_file.read().decode("utf-8"))
+            if not isinstance(raw_payload, dict):
+                raise ValueError("Imported spec must be a JSON object.")
+            payload = dict(raw_payload)
+            imported_name = request.form.get("import_name", "").strip() or str(payload.get("name", "")).strip()
+            overwrite_existing = request.form.get("import_overwrite_existing") == "on"
+            extra_fields = {
+                key: value
+                for key, value in payload.items()
+                if key
+                not in {
+                    "name",
+                    "features",
+                    "training_window",
+                    "model_type",
+                    "model_params",
+                    "decay_constant_days",
+                    "metrics",
+                    "notes",
+                    "rationale",
+                    "tags",
+                    "runtime_backend",
+                    "artifact_strategy",
+                    "promoted_from",
+                    "promoted_at",
+                    "saved_at",
+                }
+            }
+            saved_path = save_spec(
+                name=imported_name,
+                features=list(payload.get("features", [])),
+                training_window=payload.get("training_window", "all_available"),
+                model_type=payload.get("model_type", DEFAULT_MODEL_TYPE),
+                model_params=payload.get("model_params", {}),
+                decay_constant_days=float(payload.get("decay_constant_days", 90.0)),
+                overwrite=overwrite_existing,
+                metrics=payload.get("metrics"),
+                notes=payload.get("notes"),
+                rationale=payload.get("rationale"),
+                tags=payload.get("tags"),
+                runtime_backend=payload.get("runtime_backend"),
+                artifact_strategy=payload.get("artifact_strategy"),
+                promoted_from=payload.get("promoted_from"),
+                promoted_at=payload.get("promoted_at"),
+                extra_fields=extra_fields,
+            )
+            imported_spec = load_spec(saved_path.stem)
+            imported_model_type = imported_spec.get("model_type", DEFAULT_MODEL_TYPE)
+            context["saved_specs"] = current_saved_specs()
+            context["saved_spec_lookup"] = saved_spec_lookup(context["saved_specs"])
+            context["tuner_form"] = build_tuner_form(
+                selected_features=imported_spec.get("features", []),
+                training_window=imported_spec.get("training_window", "all_available"),
+                model_type=imported_model_type,
+                decay_constant_days=float(imported_spec.get("decay_constant_days", 90.0)),
+                model_params=imported_spec.get("model_params", default_model_params(imported_model_type)),
+                spec_name=saved_path.stem if saved_path.stem != "active" else "",
+                overwrite_existing=False,
+                load_spec_name=imported_spec.get("name", saved_path.stem),
+                notes=imported_spec.get("notes"),
+                rationale=imported_spec.get("rationale"),
+                tags=imported_spec.get("tags", []),
+            )
+            context["tuner_message"] = (
+                f"Imported spec '{saved_path.stem}' into your local app storage. "
+                "If no trained artifact exists yet, it will train on first use."
+            )
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_tuner(context)
+
     @app.post("/model-tuner/rename")
     def model_tuner_rename() -> str:
         context = base_context()
@@ -1315,5 +1490,85 @@ def create_app() -> Flask:
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_tuner(context)
+
+    @app.post("/settings/save-api-key")
+    def save_api_key_route() -> Response:
+        return_to = request.form.get("return_to")
+        try:
+            set_odds_api_key(request.form.get("odds_api_key", ""))
+            return redirect_with_notice(
+                return_to=return_to,
+                settings_message="Odds API key saved to local app settings.",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return redirect_with_notice(
+                return_to=return_to,
+                settings_error=str(exc),
+            )
+
+    @app.post("/settings/clear-api-key")
+    def clear_api_key_route() -> Response:
+        return_to = request.form.get("return_to")
+        try:
+            clear_odds_api_key()
+            return redirect_with_notice(
+                return_to=return_to,
+                settings_message="Stored Odds API key cleared from local app settings.",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return redirect_with_notice(
+                return_to=return_to,
+                settings_error=str(exc),
+            )
+
+    @app.post("/automation/configure")
+    def configure_automation_route() -> str:
+        context = base_context()
+        try:
+            enabled = request.form.get("automation_enabled") == "on"
+            hour = int(request.form.get("automation_hour", context["automation_settings"].get("hour", 9)))
+            minute = int(request.form.get("automation_minute", context["automation_settings"].get("minute", 0)))
+            if hour < 0 or hour > 23:
+                raise ValueError("Automation hour must be between 0 and 23.")
+            if minute < 0 or minute > 59:
+                raise ValueError("Automation minute must be between 0 and 59.")
+            if enabled:
+                install_launch_agent(hour=hour, minute=minute)
+                context["automation_message"] = (
+                    f"Daily line pulls are enabled for {hour:02d}:{minute:02d} local time."
+                )
+            else:
+                remove_launch_agent()
+                context["automation_message"] = "Daily line pulls are disabled."
+            context["automation_settings"] = load_line_pull_automation_settings()
+            context["automation_launch_agent_installed"] = launch_agent_installed()
+            context["automation_next_run_at"] = next_automation_run_display(
+                context["automation_settings"],
+                installed=context["automation_launch_agent_installed"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            context["automation_error"] = str(exc)
+        return render_automation(context)
+
+    @app.post("/automation/run-now")
+    def automation_run_now_route() -> str:
+        context = base_context()
+        try:
+            requested_date = request.form.get("game_date", context["today"]).strip()
+            result = run_daily_line_pull(game_date=pd.to_datetime(requested_date), force_refresh=True)
+            context["automation_settings"] = load_line_pull_automation_settings()
+            context["automation_run_log"] = load_automation_run_log()
+            context["automation_launch_agent_installed"] = launch_agent_installed()
+            context["automation_next_run_at"] = next_automation_run_display(
+                context["automation_settings"],
+                installed=context["automation_launch_agent_installed"],
+            )
+            if result.success:
+                context["automation_message"] = result.message
+            else:
+                context["automation_error"] = result.message
+        except Exception as exc:  # noqa: BLE001
+            context["automation_error"] = str(exc)
+        return render_automation(context)
 
     return app

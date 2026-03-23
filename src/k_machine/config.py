@@ -3,8 +3,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from k_machine.app_paths import bundle_root, ensure_app_storage_ready, writable_root
 
-ROOT = Path(__file__).resolve().parents[2]
+
+ROOT = writable_root()
+BUNDLE_ROOT = bundle_root()
+ensure_app_storage_ready()
 os.environ.setdefault("LOKY_MAX_CPU_COUNT", str(max(1, (os.cpu_count() or 1) - 1)))
 DATA_DIR = ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
@@ -20,6 +24,7 @@ PREDICTION_REVIEW_DIR = OUTPUT_DIR / "prediction_reviews"
 SCRIPT_DIR = ROOT / "scripts"
 FEATURE_SPEC_DIR = ROOT / "feature_specs"
 MPLCONFIGDIR = ROOT / ".mplconfig"
+PYBASEBALL_CACHE_DIR = ROOT / ".pybaseball" / "cache"
 
 STARTER_TABLE_PATH = OUTPUT_DIR / "starter_game_table.parquet"
 DEFAULT_MODEL_NAME = "baseline_hgb"

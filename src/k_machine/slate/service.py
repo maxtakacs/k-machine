@@ -6,12 +6,10 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
-
 import pandas as pd
 import requests
 
-from k_machine.config import DEFAULT_MODEL_TYPE
+from k_machine.config import DEFAULT_MODEL_TYPE, PYBASEBALL_CACHE_DIR
 from k_machine.dates import human_date
 from k_machine.odds.service import (
     MatchupRequest,
@@ -28,8 +26,7 @@ SCHEDULE_URL = "https://statsapi.mlb.com/api/v1/schedule"
 ELIGIBLE_GAME_TYPES = {"R", "F", "D", "L", "W", "C"}
 DEFAULT_UPCOMING_SEARCH_DAYS = 30
 MLB_LOCAL_TIMEZONE = "America/New_York"
-ROOT = Path(__file__).resolve().parents[3]
-CHADWICK_REGISTER_PATH = ROOT / ".pybaseball" / "cache" / "chadwick-register.csv"
+CHADWICK_REGISTER_PATH = PYBASEBALL_CACHE_DIR / "chadwick-register.csv"
 CHADWICK_REGISTER_URL = "https://github.com/chadwickbureau/register/archive/refs/heads/master.zip"
 PLAYER_PAGE_URL = "https://www.baseball-reference.com/players/{prefix}/{bbref_id}.shtml"
 REQUEST_HEADERS = {

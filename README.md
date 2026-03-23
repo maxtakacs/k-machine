@@ -208,6 +208,7 @@ The local Flask app currently includes:
 - shared styling for tuner controls, saved-spec actions, and select menus
 - a bundled local favicon so browser sessions do not throw missing-icon errors
 - a top navigation bar shared across pages
+- a dedicated Automation page for saving the Odds API key, managing the daily local line-pull schedule, and reviewing recent automation runs
 - a fully redesigned darker graphite frontend system with rounded glass-like surfaces,
   restrained highlights, modern sans typography, mono telemetry labels, and a unified visual language across every page
 
@@ -257,6 +258,31 @@ The model tuner currently supports:
 - a one-click refresh action that reruns `scripts/strikeout_feature_analysis.py` for the active spec and refreshes that summary
 - managing all saved specs from the bottom of the page
 - renaming and deleting saved specs
+- importing saved JSON specs into the user-writable spec registry so packaged-app upgrades do not wipe user-created experiments
+
+### Packaged macOS release
+
+The project now has a first standalone macOS release path:
+
+- packaged app entry point: [src/k_machine/app_entry.py](/Users/maxxe/VSCode/Projects/k-machine/src/k_machine/app_entry.py)
+- packaged runner script: [scripts/run_packaged_app.py](/Users/maxxe/VSCode/Projects/k-machine/scripts/run_packaged_app.py)
+- release builder: [scripts/build_macos_release.py](/Users/maxxe/VSCode/Projects/k-machine/scripts/build_macos_release.py)
+- first built DMG: [dist/releases/k-machine-0.1.0.dmg](/Users/maxxe/VSCode/Projects/k-machine/dist/releases/k-machine-0.1.0.dmg)
+
+Packaged-app behavior:
+
+- mutable app state lives outside the bundle and is bootstrapped into `~/Library/Application Support/K-Machine/` on first launch
+- shipped defaults for `feature_specs/`, `models/`, `data/raw/`, and required `outputs/` artifacts are copied into user storage only when missing
+- saved user specs and model artifacts persist across app updates because the installed app writes to the user data directory instead of the bundle
+- the app never ships with an Odds API key; users are prompted for one at launch when none is stored and again when they request a live line pull without one
+- the Automation page manages a per-user local `launchd` agent so daily line pulls can run from the installed app itself without Codex automations
+
+Current build notes:
+
+- the DMG/app are currently unsigned and not notarized
+- `scripts/build_macos_release.py` uses `PyInstaller` plus macOS `hdiutil`
+- in restricted environments, the `hdiutil create` step may need to be run outside the sandbox
+- H2O-backed saved specs still rely on a local Java runtime for full scoring/training behavior inside the packaged app
 
 ### Odds and ATS support
 
@@ -608,6 +634,8 @@ python scripts/pull_strikeout_lines.py --start-date 2024-03-30 --end-date 2025-0
   - [docs/mlb_pitcher_strikeout_model_plan.md](/Users/maxxe/VSCode/Projects/k-machine/docs/mlb_pitcher_strikeout_model_plan.md)
 - ordered implementation checklist:
   - [docs/ordered_implementation_checklist.md](/Users/maxxe/VSCode/Projects/k-machine/docs/ordered_implementation_checklist.md)
+- packaged first-release `.dmg` plan:
+  - [docs/first_release_dmg_plan.md](/Users/maxxe/VSCode/Projects/k-machine/docs/first_release_dmg_plan.md)
 - current corpus metadata:
   - [outputs/corpus_metadata.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/corpus_metadata.json)
 - current starter table:
