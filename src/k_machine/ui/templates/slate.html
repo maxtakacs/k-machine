@@ -406,7 +406,23 @@
                 {% set first_line = row.line_comparisons[first_spec] %}
                 <td>
                   {% if first_line and first_line.available %}
-                  {{ "%.2f"|format(first_line.line) }}
+                  <div>{{ "%.2f"|format(first_line.line) }}</div>
+                  <div class="table-subtext">{{ first_line.bookmaker_count }} book{{ "" if first_line.bookmaker_count == 1 else "s" }}</div>
+                  {% if first_line.bookmakers %}
+                  <details class="book-breakdown book-breakdown-compact">
+                    <summary>View books</summary>
+                    <div class="book-breakdown-list">
+                      {% for bookmaker in first_line.bookmakers %}
+                      <div class="book-breakdown-row">
+                        <span>{{ bookmaker.title or bookmaker.key or "Unknown book" }}</span>
+                        <span>{{ "%.2f"|format(bookmaker.line) if bookmaker.line is not none else "N/A" }}</span>
+                        <span>O {{ bookmaker.over_price if bookmaker.over_price is not none else "N/A" }}</span>
+                        <span>U {{ bookmaker.under_price if bookmaker.under_price is not none else "N/A" }}</span>
+                      </div>
+                      {% endfor %}
+                    </div>
+                  </details>
+                  {% endif %}
                   {% else %}
                   -
                   {% endif %}
@@ -428,7 +444,11 @@
                   </div>
                   {% endif %}
                   {% if projection_detail %}
-                  <div class="table-subtext">{{ projection_detail.lineup_status }} via {{ projection_detail.lineup_source }}</div>
+                  {% set lineup_status_label = projection_detail.lineup_status|lineup_status_label %}
+                  {% set lineup_source_label = projection_detail.lineup_source|lineup_source_label %}
+                  <div class="table-subtext">
+                    {{ lineup_status_label }}{% if lineup_source_label %} via {{ lineup_source_label }}{% endif %}
+                  </div>
                   {% endif %}
                   {% else %}
                   {% if projection_detail and projection_detail.error %}
@@ -461,11 +481,13 @@
                   {% if row.details is string %}
                   <div>{{ row.details }}</div>
                   {% elif row.details %}
+                  {% set details_lineup_status_label = row.details.lineup_status|lineup_status_label %}
+                  {% set details_lineup_source_label = row.details.lineup_source|lineup_source_label %}
                   <div>
                     Recent K: {{ "%.2f"|format(row.details.pitcher_recent_k or 0) }},
                     Opp K rate: {{ "%.3f"|format(row.details.opp_recent_k_rate or 0) }},
                     Vs opp K: {{ "%.2f"|format(row.details.pitcher_vs_opp_recent_k or 0) }},
-                    Lineup: {{ row.details.lineup_status }} via {{ row.details.lineup_source }}
+                    Lineup: {{ details_lineup_status_label }}{% if details_lineup_source_label %} via {{ details_lineup_source_label }}{% endif %}
                   </div>
                   {% else %}
                   <div>-</div>

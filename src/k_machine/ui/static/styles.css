@@ -1093,6 +1093,72 @@ button {
   margin-top: 14px;
 }
 
+.book-breakdown {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.03);
+  overflow: hidden;
+}
+
+.book-breakdown summary {
+  cursor: pointer;
+  padding: 14px 16px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.book-breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.book-breakdown-card,
+.book-breakdown-row {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.book-breakdown-card {
+  padding: 14px;
+}
+
+.book-breakdown-card ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.book-breakdown-compact {
+  margin-top: 8px;
+  border-radius: 14px;
+}
+
+.book-breakdown-compact summary {
+  padding: 10px 12px;
+  font-size: 0.68rem;
+}
+
+.book-breakdown-list {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+
+.book-breakdown-row {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+}
+
 .developer-panel {
   display: grid;
   gap: 14px;
@@ -1467,6 +1533,36 @@ button {
 .leaderboard-bucket-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-top: 14px;
+}
+
+.leaderboard-book-breakdown {
+  margin-top: 16px;
+}
+
+.leaderboard-book-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.leaderboard-book-card {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.leaderboard-book-card strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.4rem;
+  line-height: 1;
+  margin-bottom: 6px;
+}
+
+.leaderboard-book-card p {
+  margin: 0;
 }
 
 .leaderboard-bucket.has-data {

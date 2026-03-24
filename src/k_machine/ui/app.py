@@ -164,6 +164,28 @@ def create_app() -> Flask:
     app_state = load_app_state()
     app.add_template_filter(human_date, "human_date")
 
+    def lineup_status_label(value: object) -> str:
+        status = str(value or "").strip().lower()
+        return {
+            "confirmed": "Confirmed lineup",
+            "historical_actual": "Historical lineup",
+            "fallback": "Fallback features",
+            "missing": "Lineup unavailable",
+            "error": "Lineup lookup error",
+        }.get(status, (str(value or "").replace("_", " ").strip().title() or "Unknown lineup status"))
+
+    def lineup_source_label(value: object) -> str | None:
+        source = str(value or "").strip().lower()
+        if source in {"", "none"}:
+            return None
+        return {
+            "statsapi_confirmed": "MLB Stats API",
+            "statcast_actual": "Statcast cache",
+        }.get(source, str(value).replace("_", " ").strip().title())
+
+    app.add_template_filter(lineup_status_label, "lineup_status_label")
+    app.add_template_filter(lineup_source_label, "lineup_source_label")
+
     def build_tuner_form(
         *,
         selected_features: list[str],

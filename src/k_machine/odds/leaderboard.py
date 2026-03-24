@@ -114,6 +114,64 @@ def _summarize_spec_records(records: list[dict], spec_name: str, model_type: str
     }
 
 
+def _summarize_book_records(records: list[dict]) -> list[dict]:
+    grouped: dict[str, list[dict]] = {}
+    labels: dict[str, tuple[str | None, str | None]] = {}
+    for record in records:
+        bookmaker_key = str(record.get("bookmaker_key") or "").strip()
+        bookmaker_title = str(record.get("bookmaker_title") or "").strip()
+        group_key = bookmaker_key or bookmaker_title or "unknown_book"
+        grouped.setdefault(group_key, []).append(record)
+        labels[group_key] = (bookmaker_key or None, bookmaker_title or None)
+
+    rows: list[dict] = []
+    for group_key, group_records in grouped.items():
+        wins = sum(1 for record in group_records if record["ats_outcome"] == "win")
+        losses = sum(1 for record in group_records if record["ats_outcome"] == "loss")
+        pushes = sum(1 for record in group_records if record["ats_outcome"] == "push")
+        graded = wins + losses
+        avg_edge = (
+            float(sum(float(record["predicted_edge"]) for record in group_records) / len(group_records))
+            if group_records
+            else None
+        )
+        avg_abs_edge = (
+            float(sum(abs(float(record["predicted_edge"])) for record in group_records) / len(group_records))
+            if group_records
+            else None
+        )
+        last_game_date = max((record["game_date"] for record in group_records), default=None)
+        bookmaker_key, bookmaker_title = labels[group_key]
+        rows.append(
+            {
+                "bookmaker_key": bookmaker_key,
+                "bookmaker_title": bookmaker_title or bookmaker_key or "Unknown book",
+                "sample_size": len(group_records),
+                "graded": graded,
+                "wins": wins,
+                "losses": losses,
+                "pushes": pushes,
+                "win_rate": float(wins / graded) if graded else None,
+                "avg_edge": avg_edge,
+                "avg_abs_edge": avg_abs_edge,
+                "last_game_date": (
+                    pd.to_datetime(last_game_date).strftime("%Y-%m-%d") if last_game_date is not None else None
+                ),
+            }
+        )
+
+    return sorted(
+        rows,
+        key=lambda row: (
+            row["win_rate"] is None,
+            -(row["win_rate"] or 0.0),
+            -int(row["graded"]),
+            -int(row["sample_size"]),
+            str(row["bookmaker_title"]),
+        ),
+    )
+
+
 def build_ats_leaderboard(
     *,
     starts: pd.DataFrame,
@@ -157,6 +215,7 @@ def build_ats_leaderboard(
         )
 
     spec_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
+    spec_book_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
     prediction_errors: dict[str, int] = {spec_name: 0 for spec_name in spec_names}
     for row in evaluation_rows:
         game_date = row["game_date"]
@@ -196,6 +255,35 @@ def build_ats_leaderboard(
                         "edge_bucket": classify_edge_bucket(float(comparison["predicted_edge"])),
                     }
                 )
+                for bookmaker in line.get("bookmakers", []):
+                    bookmaker_line = bookmaker.get("line")
+                    if bookmaker_line is None:
+                        continue
+                    bookmaker_summary = {
+                        "line": float(bookmaker_line),
+                        "bookmaker_count": 1,
+                        "line_min": float(bookmaker_line),
+                        "line_max": float(bookmaker_line),
+                        "bookmakers": [dict(bookmaker)],
+                        "source": line.get("source"),
+                        "retrieved_at": line.get("retrieved_at"),
+                    }
+                    bookmaker_comparison = compare_prediction_to_line(
+                        predicted_strikeouts=float(prediction["predicted_strikeouts"]),
+                        line_summary=bookmaker_summary,
+                        actual_strikeouts=float(actual_strikeouts),
+                    )
+                    if bookmaker_comparison is None:
+                        continue
+                    spec_book_records[spec_name].append(
+                        {
+                            "game_date": game_date,
+                            "bookmaker_key": bookmaker.get("key"),
+                            "bookmaker_title": bookmaker.get("title"),
+                            "predicted_edge": float(bookmaker_comparison["predicted_edge"]),
+                            "ats_outcome": bookmaker_comparison["ats_outcome"],
+                        }
+                    )
             except Exception:  # noqa: BLE001
                 prediction_errors[spec_name] += 1
 
@@ -212,12 +300,18 @@ def build_ats_leaderboard(
                 for record in spec_records.get(spec_name, [])
                 if _within_window(record["game_date"], as_of_date=today, days=window["days"])
             ]
+            filtered_book_records = [
+                record
+                for record in spec_book_records.get(spec_name, [])
+                if _within_window(record["game_date"], as_of_date=today, days=window["days"])
+            ]
             row = _summarize_spec_records(
                 filtered_records,
                 spec_name=spec_name,
                 model_type=str(metadata.get("model_type", DEFAULT_MODEL_TYPE)),
             )
             row["prediction_errors"] = prediction_errors.get(spec_name, 0)
+            row["book_rows"] = _summarize_book_records(filtered_book_records)
             rows.append(row)
         windows.append(
             {

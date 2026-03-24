@@ -28,8 +28,11 @@ It currently supports:
 - running broader feature-subset and hyperparameter searches from the CLI
 - using confirmed or saved lineups automatically for any spec when lineup data exists
 - comparing projections to strikeout betting lines
+- attempting live line pulls for any future slate date when compare-to-line is enabled, not just the next day
 - converting point forecasts into Poisson-based line-clear probabilities, fair prices, and EV summaries
 - caching live betting lines locally for reuse
+- normalizing sportsbook pitcher-name formats against local starter-table names so live line matches work on future slates
+- defaulting automated daily line pulls to today's slate, while keeping explicit future-date line requests available
 - computing ATS-style model evaluation metrics when historical lines exist in the local cache
 
 ## Current Implemented Feature Set
@@ -188,6 +191,7 @@ The local Flask app currently includes:
 - a slate layout that shows today's matchup browser first and keeps it separate from the custom prediction controls
 - a top-level matchup action that runs the active spec on the currently viewed matchup slate
 - a custom slate prediction section with a styled calendar date picker, saved-spec selection, and optional line comparison
+- per-book strikeout-line breakdowns in the single-matchup and slate prediction UI so consensus numbers can be traced back to individual books
 - warning badges for TBD starters, doubleheaders, source notes, and unstable schedule states on both slate preview cards and projection rows
 - slate export controls for CSV and JSON plus one-click local report saves
 - source freshness metadata showing when the schedule/probable-starter feed was last refreshed
@@ -202,6 +206,7 @@ The local Flask app currently includes:
 - spec-based prediction selection on workbench and slate pages
 - optional betting-line comparison on single-matchup and slate predictions
 - a dedicated ATS leaderboard page for saved specs with a responsive card layout
+- per-model leaderboard card expansions showing ATS performance against each stored bookmaker quote directly
   - leaderboard navigation now grades only already-trained spec artifacts instead of trying to retrain every saved spec during page load
 - a dismissible auto-refresh status banner
 - scroll-position restore after form-driven reloads and selection updates

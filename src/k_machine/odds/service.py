@@ -24,11 +24,17 @@ ODDS_API_BASE_URL = "https://api.the-odds-api.com/v4"
 ODDS_API_SPORT = "baseball_mlb"
 ODDS_API_MARKET = "pitcher_strikeouts"
 ODDS_LOCAL_TIMEZONE = "America/New_York"
-LINE_LOOKAHEAD_DAYS = 1
 
 
 def normalize_pitcher_key(name: str) -> str:
-    return " ".join((name or "").casefold().split())
+    normalized = " ".join((name or "").casefold().replace(".", " ").split())
+    if "," in normalized:
+        parts = [part.strip() for part in normalized.split(",") if part.strip()]
+        if len(parts) >= 2:
+            normalized = " ".join(parts[1:] + parts[:1])
+        else:
+            normalized = normalized.replace(",", " ")
+    return " ".join(normalized.split())
 
 
 def normalize_team_code(team: str) -> str:
@@ -47,8 +53,7 @@ def normalize_game_day(game_date: pd.Timestamp) -> pd.Timestamp:
 
 
 def line_comparison_allowed_for_date(game_date: pd.Timestamp) -> bool:
-    normalized_game_date = normalize_game_day(game_date)
-    return normalized_game_date <= (pd.Timestamp.today().normalize() + pd.Timedelta(days=LINE_LOOKAHEAD_DAYS))
+    return True
 
 
 TEAM_NAME_TO_CODE = {
@@ -791,7 +796,7 @@ def build_slate_line_contexts(
     future_matchups = [
         matchup
         for matchup in matchups
-        if normalized_today <= normalize_game_day(matchup.game_date) <= (normalized_today + pd.Timedelta(days=LINE_LOOKAHEAD_DAYS))
+        if normalized_today <= normalize_game_day(matchup.game_date)
     ]
     if future_matchups:
         refresh_live_lines_for_matchups(future_matchups, force_refresh=False)

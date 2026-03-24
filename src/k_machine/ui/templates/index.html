@@ -193,8 +193,8 @@
           <article>
             <p class="summary-label">Lineup Context</p>
             <ul>
-              <li>Status: {{ item.lineup.status }}</li>
-              <li>Source: {{ item.lineup.source }}</li>
+              <li>Status: {{ item.lineup.status|lineup_status_label }}</li>
+              <li>Source: {{ item.lineup.source|lineup_source_label or "Not available" }}</li>
               <li>Features used: {{ item.lineup.lineup_feature_count }}</li>
             </ul>
           </article>
@@ -251,6 +251,23 @@
               </ul>
             </article>
           </div>
+          {% if item.line_comparison.bookmakers %}
+          <details class="book-breakdown">
+            <summary>Bookmaker breakdown</summary>
+            <div class="book-breakdown-grid">
+              {% for bookmaker in item.line_comparison.bookmakers %}
+              <article class="book-breakdown-card">
+                <p class="summary-label">{{ bookmaker.title or bookmaker.key or "Unknown book" }}</p>
+                <ul>
+                  <li>Line: {{ "%.2f"|format(bookmaker.line) if bookmaker.line is not none else "N/A" }}</li>
+                  <li>Over: {{ bookmaker.over_price if bookmaker.over_price is not none else "N/A" }}</li>
+                  <li>Under: {{ bookmaker.under_price if bookmaker.under_price is not none else "N/A" }}</li>
+                </ul>
+              </article>
+              {% endfor %}
+            </div>
+          </details>
+          {% endif %}
           {% else %}
           <section class="message warning compact-message">
             <strong>Line unavailable</strong>

@@ -189,6 +189,25 @@
                 </article>
                 {% endfor %}
               </div>
+
+              {% if row.book_rows %}
+              <details class="book-breakdown leaderboard-book-breakdown">
+                <summary>Per-book ATS</summary>
+                <div class="leaderboard-book-grid">
+                  {% for book in row.book_rows %}
+                  <article class="leaderboard-book-card">
+                    <p class="summary-label">{{ book.bookmaker_title }}</p>
+                    <strong>{{ "%.1f%%"|format(book.win_rate * 100) if book.win_rate is not none else "n/a" }}</strong>
+                    <p>{{ book.wins }}-{{ book.losses }}-{{ book.pushes }} · {{ book.sample_size }} matchups</p>
+                    <p class="table-subtext">
+                      Avg edge {{ "%+.2f"|format(book.avg_edge) if book.avg_edge is not none else "n/a" }}
+                      · Last game {{ book.last_game_date or "n/a" }}
+                    </p>
+                  </article>
+                  {% endfor %}
+                </div>
+              </details>
+              {% endif %}
             </article>
             {% endfor %}
           </div>
