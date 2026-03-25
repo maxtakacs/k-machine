@@ -155,6 +155,12 @@ def _prediction_record(
         "lineup_status": lineup.get("status"),
         "lineup_source": lineup.get("source"),
         "lineup_message": lineup.get("message"),
+        "lineup_is_official": lineup.get("is_official"),
+        "official_last_checked_at": lineup.get("official_last_checked_at"),
+        "official_last_check_result": lineup.get("official_last_check_result"),
+        "lineup_derived_from_game_pk": lineup.get("derived_from_game_pk"),
+        "lineup_derived_from_pitcher_hand": lineup.get("derived_from_pitcher_hand"),
+        "lineup_replacement_count": lineup.get("replacement_count", 0),
         "lineup_feature_count": lineup.get("lineup_feature_count", 0),
         "used_lineup_features": lineup.get("used_lineup_features", False),
         "feature_snapshot_meta": _feature_snapshot_meta(feature_row),
@@ -382,6 +388,7 @@ def run_historical_backtest(
                     opponent_team=str(candidate_series["batting_team"]),
                     cutoff_date=cutoff_date,
                     home_start=1 if bool(candidate_series["home_start"]) else 0,
+                    matchup_date=pd.to_datetime(candidate_series["game_date"]),
                     pitcher_team=(
                         str(candidate_series["pitcher_team"])
                         if pd.notna(candidate_series.get("pitcher_team"))

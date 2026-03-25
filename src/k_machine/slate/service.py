@@ -18,6 +18,7 @@ from k_machine.odds.service import (
     line_matchup_key,
     line_context_to_comparison,
 )
+from k_machine.lineups.service import build_matchup_lineup_context, resolve_team_code_from_api_team
 from k_machine.predict.service import predict_matchup
 from k_machine.features.baseline import resolve_pitcher_name
 
@@ -277,8 +278,8 @@ def fetch_daily_slate(game_date: pd.Timestamp) -> list[SlateGame]:
                 game_type=game_type,
                 game_number=(int(game["gameNumber"]) if game.get("gameNumber") is not None else None),
                 doubleheader=str(game.get("doubleHeader") or ""),
-                away_team=str(away.get("team", {}).get("abbreviation", "")),
-                home_team=str(home.get("team", {}).get("abbreviation", "")),
+                away_team=resolve_team_code_from_api_team(away.get("team", {})),
+                home_team=resolve_team_code_from_api_team(home.get("team", {})),
                 away_pitcher_id=(int(away_pitcher["id"]) if away_pitcher.get("id") is not None else None),
                 away_pitcher=away_pitcher.get("fullName"),
                 away_pitcher_note=away_pitcher.get("note"),
@@ -547,6 +548,15 @@ def _project_game_side(
         return row
 
     try:
+        lineup_context = build_matchup_lineup_context(
+            starts=starts,
+            pitcher=pitcher_name,
+            pitcher_team=row["pitcher_team"],
+            opponent_team=opponent_team,
+            game_date=game.local_game_date,
+            home_start=bool(home_start),
+            attempt_final_confirmation=True,
+        )
         representative_result: dict | None = None
         for spec_name in selected_spec_names:
             model, metadata = model_bundles[spec_name]
@@ -559,6 +569,9 @@ def _project_game_side(
                     opponent_team=opponent_team,
                     cutoff_date=cutoff_date,
                     home_start=home_start,
+                    matchup_date=game.local_game_date,
+                    pitcher_team=row["pitcher_team"],
+                    lineup_context=lineup_context,
                 )
                 row["projections"][spec_name] = float(result["predicted_strikeouts"])
                 row["projection_details"][spec_name] = {
@@ -568,6 +581,9 @@ def _project_game_side(
                     "lineup_status": result["lineup"]["status"],
                     "lineup_source": result["lineup"]["source"],
                     "lineup_message": result["lineup"]["message"],
+                    "lineup_is_official": result["lineup"].get("is_official"),
+                    "official_last_check_result": result["lineup"].get("official_last_check_result"),
+                    "replacement_count": result["lineup"].get("replacement_count", 0),
                     "lineup_feature_count": result["lineup"].get("lineup_feature_count", 0),
                     "used_lineup_features": result["lineup"].get("used_lineup_features", False),
                     "feature_row": result.get("feature_row", {}),
@@ -605,6 +621,9 @@ def _project_game_side(
                     "lineup_status": "error",
                     "lineup_source": "none",
                     "lineup_message": str(exc),
+                    "lineup_is_official": False,
+                    "official_last_check_result": "lookup_error",
+                    "replacement_count": 0,
                     "lineup_feature_count": 0,
                     "used_lineup_features": False,
                     "feature_row": {},

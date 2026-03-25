@@ -18,6 +18,8 @@ from k_machine.archive.service import (
     persist_prediction_archive_rows,
 )
 from k_machine.config import DEFAULT_MODEL_TYPE, MODEL_CATALOG
+from k_machine.features.baseline import resolve_pitcher_name
+from k_machine.lineups.service import build_matchup_lineup_context
 from k_machine.odds.service import build_matchup_line_context, line_context_to_comparison
 from k_machine.predict.service import predict_matchup
 from k_machine.runtime.sync import ensure_runtime_current
@@ -150,6 +152,18 @@ def _run_single_matchup(args: argparse.Namespace, selected_spec_names: list[str]
 
     results: list[dict] = []
     line_context = None
+    resolved_pitcher = resolve_pitcher_name(starts, args.pitcher)
+    pitcher_history = starts.loc[starts["player_name"] == resolved_pitcher, "pitcher_team"].dropna()
+    resolved_pitcher_team = str(pitcher_history.iloc[-1]).upper() if not pitcher_history.empty else None
+    lineup_context = build_matchup_lineup_context(
+        starts=starts,
+        pitcher=args.pitcher,
+        pitcher_team=resolved_pitcher_team or "",
+        opponent_team=args.team,
+        game_date=cutoff_date,
+        home_start=bool(1 if args.home_start == "home" else 0),
+        attempt_final_confirmation=True,
+    )
     if args.compare_lines:
         line_context = build_matchup_line_context(
             starts=starts,
@@ -171,6 +185,8 @@ def _run_single_matchup(args: argparse.Namespace, selected_spec_names: list[str]
                 opponent_team=args.team,
                 cutoff_date=cutoff_date,
                 home_start=1 if args.home_start == "home" else 0,
+                pitcher_team=resolved_pitcher_team,
+                lineup_context=lineup_context,
             )
             result["developer_mode"] = args.developer_mode
             result["spec_name"] = spec_name
@@ -202,6 +218,13 @@ def _run_single_matchup(args: argparse.Namespace, selected_spec_names: list[str]
                     "status": "error",
                     "source": "none",
                     "message": str(exc),
+                    "is_official": False,
+                    "official_last_checked_at": None,
+                    "official_last_check_result": "lookup_error",
+                    "derived_from_game_pk": None,
+                    "derived_from_pitcher_hand": None,
+                    "replacement_count": 0,
+                    "replacement_details": [],
                     "hitters": [],
                     "used_lineup_features": False,
                     "lineup_feature_count": 0,

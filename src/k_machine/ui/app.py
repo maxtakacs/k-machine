@@ -42,6 +42,8 @@ from k_machine.config import (
     model_runtime_backend,
 )
 from k_machine.dates import human_date
+from k_machine.features.baseline import resolve_pitcher_name
+from k_machine.lineups.service import build_matchup_lineup_context
 from k_machine.models.training import save_trained_model, train_feature_model
 from k_machine.odds.leaderboard import build_ats_leaderboard
 from k_machine.odds.service import (
@@ -167,7 +169,8 @@ def create_app() -> Flask:
     def lineup_status_label(value: object) -> str:
         status = str(value or "").strip().lower()
         return {
-            "confirmed": "Confirmed lineup",
+            "confirmed": "Lineup confirmed",
+            "projected": "Projected lineup",
             "historical_actual": "Historical lineup",
             "fallback": "Fallback features",
             "missing": "Lineup unavailable",
@@ -181,6 +184,8 @@ def create_app() -> Flask:
         return {
             "statsapi_confirmed": "MLB Stats API",
             "statcast_actual": "Statcast cache",
+            "same_hand_recent_game": "Same-hand game projection",
+            "manual_import": "Manual import",
         }.get(source, str(value).replace("_", " ").strip().title())
 
     app.add_template_filter(lineup_status_label, "lineup_status_label")
@@ -848,6 +853,21 @@ def create_app() -> Flask:
             context["sync_message"] = sync_result.message
             results: list[dict] = []
             line_context = None
+            resolved_pitcher = resolve_pitcher_name(sync_result.starts, form["pitcher"])
+            pitcher_history = sync_result.starts.loc[
+                sync_result.starts["player_name"] == resolved_pitcher,
+                "pitcher_team",
+            ].dropna()
+            resolved_pitcher_team = str(pitcher_history.iloc[-1]).upper() if not pitcher_history.empty else None
+            lineup_context = build_matchup_lineup_context(
+                starts=sync_result.starts,
+                pitcher=form["pitcher"],
+                pitcher_team=resolved_pitcher_team or "",
+                opponent_team=form["team"],
+                game_date=cutoff_date,
+                home_start=bool(1 if form["home_start"] == "home" else 0),
+                attempt_final_confirmation=True,
+            )
             if compare_to_line:
                 line_context = build_matchup_line_context(
                     starts=sync_result.starts,
@@ -868,6 +888,8 @@ def create_app() -> Flask:
                         opponent_team=form["team"],
                         cutoff_date=cutoff_date,
                         home_start=1 if form["home_start"] == "home" else 0,
+                        pitcher_team=resolved_pitcher_team,
+                        lineup_context=lineup_context,
                     )
                     prediction["developer_mode"] = form["developer_mode"]
                     prediction["spec_name"] = spec_name
@@ -900,6 +922,13 @@ def create_app() -> Flask:
                             "status": "error",
                             "source": "none",
                             "message": str(exc),
+                            "is_official": False,
+                            "official_last_checked_at": None,
+                            "official_last_check_result": "lookup_error",
+                            "derived_from_game_pk": None,
+                            "derived_from_pitcher_hand": None,
+                            "replacement_count": 0,
+                            "replacement_details": [],
                             "hitters": [],
                             "used_lineup_features": False,
                             "lineup_feature_count": 0,

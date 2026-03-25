@@ -27,7 +27,12 @@ It currently supports:
 - archiving live prediction rows and reviewing settled accuracy over time
 - running broader feature-subset and hyperparameter searches from the CLI
 - using confirmed or saved lineups automatically for any spec when lineup data exists
+- distinguishing official lineups from projected lineups in prediction output and saved results
+- rechecking MLB Stats API one final time for an official lineup before any projected-lineup prediction runs
+- generating projected lineups from the most recent same-season regular-season game against the same pitcher handedness when no official lineup is posted yet
+- replacing inactive hitters in generated projected lineups from the current active roster using the same position first, then similar positions, before falling back to no lineup projection
 - comparing projections to strikeout betting lines
+- showing the displayed line-clear percentage in the direction of the model call rather than always as over probability
 - attempting live line pulls for any future slate date when compare-to-line is enabled, not just the next day
 - converting point forecasts into Poisson-based line-clear probabilities, fair prices, and EV summaries
 - caching live betting lines locally for reuse
@@ -98,10 +103,14 @@ The baseline feature pipeline currently includes:
 Important note:
 
 - lineup-aware features are available in the historical corpus and feature catalog now
-- pregame predictions can now use saved projected or confirmed lineups, and historical predictions can infer actual lineups from cached Statcast
+- pregame predictions can now use official or projected lineups, and historical predictions can infer actual lineups from cached Statcast
 - all saved specs now use lineup context automatically when it exists
-- when no lineup is cached or available, prediction falls back to the missing-safe non-lineup path automatically
+- when no official lineup is available, the system can build a projected lineup from the most recent completed regular-season game in the same season against the same pitcher handedness
+- generated projected lineups replace inactive hitters from the current active roster by exact position first, then by similar positions such as corner-to-center outfield or second-base-to-shortstop
+- if no prior same-hand game exists, or if no active same/similar-position replacement can be found, prediction falls back to the missing-safe non-lineup path automatically
+- projected lineups always trigger one last official MLB Stats API confirmation attempt before the prediction is scored
 - manual lineup imports are supported through `scripts/import_lineups.py`, and confirmed upcoming lineups can be harvested from MLB Stats API boxscores when available
+- live schedule parsing now falls back to MLB team IDs and full team names when the schedule feed omits team abbreviations, so slate loading and official-lineup lookups still resolve the correct clubs
 
 The current active model spec is in [feature_specs/active.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/active.json).
 
@@ -193,6 +202,8 @@ The local Flask app currently includes:
 - a custom slate prediction section with a styled calendar date picker, saved-spec selection, and optional line comparison
 - per-book strikeout-line breakdowns in the single-matchup and slate prediction UI so consensus numbers can be traced back to individual books
 - warning badges for TBD starters, doubleheaders, source notes, and unstable schedule states on both slate preview cards and projection rows
+- lineup status messaging that clearly shows whether each prediction used an official, projected, historical, or fallback lineup context
+- slate projection rows now use shorter confirmed-lineup wording in the UI, for example `Lineup confirmed`
 - slate export controls for CSV and JSON plus one-click local report saves
 - source freshness metadata showing when the schedule/probable-starter feed was last refreshed
 - timed status popups that begin fading after 10 seconds and auto-dismiss after 15 seconds across the UI

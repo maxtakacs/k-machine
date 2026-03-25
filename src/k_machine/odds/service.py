@@ -259,6 +259,7 @@ def compare_prediction_to_line(
     line_value = float(line_summary["line"])
     predicted_side = determine_line_side(predicted_strikeouts, line_value)
     actual_side = determine_line_side(actual_strikeouts, line_value) if actual_strikeouts is not None else None
+    clear_line_probability = None
     ats_outcome = None
     if actual_side is not None:
         if predicted_side == "push" or actual_side == "push":
@@ -273,8 +274,12 @@ def compare_prediction_to_line(
         line_summary=line_summary,
         actual_strikeouts=actual_strikeouts,
     )
+    if predicted_side == "over":
+        clear_line_probability = market_summary.get("over_probability")
+    elif predicted_side == "under":
+        clear_line_probability = market_summary.get("under_probability")
 
-    return {
+    comparison = {
         "line": line_value,
         "predicted_side": predicted_side,
         "predicted_edge": float(predicted_strikeouts - line_value),
@@ -289,6 +294,8 @@ def compare_prediction_to_line(
         "bookmakers": line_summary.get("bookmakers", []),
         **market_summary,
     }
+    comparison["clear_line_probability"] = clear_line_probability
+    return comparison
 
 
 def lookup_actual_strikeouts(

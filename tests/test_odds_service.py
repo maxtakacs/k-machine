@@ -9,6 +9,7 @@ from k_machine.odds.service import (
     MatchupRequest,
     _extract_contextualized_quotes,
     build_slate_line_contexts,
+    compare_prediction_to_line,
     line_matchup_key,
     line_comparison_allowed_for_date,
     normalize_pitcher_key,
@@ -93,6 +94,24 @@ class OddsServiceNormalizationTests(unittest.TestCase):
             build_slate_line_contexts(starts=starts, matchups=[future_matchup])
 
         refresh_mock.assert_called_once_with([future_matchup], force_refresh=False)
+
+    def test_compare_prediction_to_line_uses_over_probability_for_over_calls(self) -> None:
+        comparison = compare_prediction_to_line(
+            predicted_strikeouts=7.2,
+            line_summary={"line": 6.5, "bookmaker_count": 1, "line_min": 6.5, "line_max": 6.5},
+        )
+
+        self.assertEqual(comparison["predicted_side"], "over")
+        self.assertEqual(comparison["clear_line_probability"], comparison["over_probability"])
+
+    def test_compare_prediction_to_line_uses_under_probability_for_under_calls(self) -> None:
+        comparison = compare_prediction_to_line(
+            predicted_strikeouts=5.2,
+            line_summary={"line": 6.5, "bookmaker_count": 1, "line_min": 6.5, "line_max": 6.5},
+        )
+
+        self.assertEqual(comparison["predicted_side"], "under")
+        self.assertEqual(comparison["clear_line_probability"], comparison["under_probability"])
 
 
 if __name__ == "__main__":

@@ -445,10 +445,12 @@
                   {% endif %}
                   {% if projection_detail %}
                   {% set lineup_status_label = projection_detail.lineup_status|lineup_status_label %}
-                  {% set lineup_source_label = projection_detail.lineup_source|lineup_source_label %}
                   <div class="table-subtext">
-                    {{ lineup_status_label }}{% if lineup_source_label %} via {{ lineup_source_label }}{% endif %}
+                    {{ lineup_status_label }}
                   </div>
+                  {% if projection_detail.lineup_message %}
+                  <div class="table-subtext">{{ projection_detail.lineup_message }}</div>
+                  {% endif %}
                   {% endif %}
                   {% else %}
                   {% if projection_detail and projection_detail.error %}
@@ -482,12 +484,11 @@
                   <div>{{ row.details }}</div>
                   {% elif row.details %}
                   {% set details_lineup_status_label = row.details.lineup_status|lineup_status_label %}
-                  {% set details_lineup_source_label = row.details.lineup_source|lineup_source_label %}
                   <div>
                     Recent K: {{ "%.2f"|format(row.details.pitcher_recent_k or 0) }},
                     Opp K rate: {{ "%.3f"|format(row.details.opp_recent_k_rate or 0) }},
                     Vs opp K: {{ "%.2f"|format(row.details.pitcher_vs_opp_recent_k or 0) }},
-                    Lineup: {{ details_lineup_status_label }}{% if details_lineup_source_label %} via {{ details_lineup_source_label }}{% endif %}
+                    {{ details_lineup_status_label }}
                   </div>
                   {% else %}
                   <div>-</div>

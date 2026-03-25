@@ -57,11 +57,13 @@ def predict_matchup(
     opponent_team: str,
     cutoff_date: pd.Timestamp,
     home_start: int,
+    matchup_date: pd.Timestamp | None = None,
     pitcher_team: str | None = None,
     pitcher_hand: str | None = None,
     lineup_context: LineupContext | None = None,
 ) -> dict:
     resolved_pitcher = resolve_pitcher_name(starts, pitcher)
+    resolved_matchup_date = pd.to_datetime(matchup_date or cutoff_date).normalize()
     expected_features = metadata.get("features", BASELINE_FEATURES)
     lineup_features_selected = any(feature in LINEUP_MATCHUP_FEATURES for feature in expected_features)
     history = starts[
@@ -81,7 +83,7 @@ def predict_matchup(
             pitcher=resolved_pitcher,
             pitcher_team=resolved_pitcher_team,
             opponent_team=opponent_team,
-            game_date=cutoff_date,
+            game_date=resolved_matchup_date,
             home_start=bool(home_start),
         )
     if resolved_lineup_context is None:
@@ -120,6 +122,13 @@ def predict_matchup(
             "status": resolved_lineup_context.status,
             "source": resolved_lineup_context.source,
             "message": resolved_lineup_context.message,
+            "is_official": bool(resolved_lineup_context.is_official),
+            "official_last_checked_at": resolved_lineup_context.official_last_checked_at,
+            "official_last_check_result": resolved_lineup_context.official_last_check_result,
+            "derived_from_game_pk": resolved_lineup_context.derived_from_game_pk,
+            "derived_from_pitcher_hand": resolved_lineup_context.derived_from_pitcher_hand,
+            "replacement_count": int(resolved_lineup_context.replacement_count),
+            "replacement_details": list(resolved_lineup_context.replacement_details),
             "hitters": resolved_lineup_context.hitters,
             "used_lineup_features": bool(lineup_values),
             "lineup_feature_count": len(lineup_values),

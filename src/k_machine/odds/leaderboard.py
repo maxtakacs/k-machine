@@ -236,6 +236,7 @@ def build_ats_leaderboard(
                     opponent_team=str(line["opponent_team"]),
                     cutoff_date=game_date,
                     home_start=1 if bool(line["home_start"]) else 0,
+                    matchup_date=game_date,
                 )
                 comparison = compare_prediction_to_line(
                     predicted_strikeouts=float(prediction["predicted_strikeouts"]),
