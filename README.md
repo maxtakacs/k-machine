@@ -203,7 +203,7 @@ The local Flask app currently includes:
 - per-book strikeout-line breakdowns in the single-matchup and slate prediction UI so consensus numbers can be traced back to individual books
 - warning badges for TBD starters, doubleheaders, source notes, and unstable schedule states on both slate preview cards and projection rows
 - lineup status messaging that clearly shows whether each prediction used an official, projected, historical, or fallback lineup context
-- slate projection rows now use shorter confirmed-lineup wording in the UI, for example `Lineup confirmed`
+- slate projection rows now show only the concise lineup status label in the UI, for example `Lineup confirmed`
 - slate export controls for CSV and JSON plus one-click local report saves
 - source freshness metadata showing when the schedule/probable-starter feed was last refreshed
 - timed status popups that begin fading after 10 seconds and auto-dismiss after 15 seconds across the UI
