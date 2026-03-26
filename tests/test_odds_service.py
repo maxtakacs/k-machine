@@ -12,6 +12,7 @@ from k_machine.odds.service import (
     compare_prediction_to_line,
     line_matchup_key,
     line_comparison_allowed_for_date,
+    lookup_actual_strikeouts,
     normalize_pitcher_key,
 )
 
@@ -94,6 +95,29 @@ class OddsServiceNormalizationTests(unittest.TestCase):
             build_slate_line_contexts(starts=starts, matchups=[future_matchup])
 
         refresh_mock.assert_called_once_with([future_matchup], force_refresh=False)
+
+    def test_lookup_actual_strikeouts_resolves_last_first_starter_names(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Fried, Max",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2026-03-25"),
+                    "strikeouts": 4,
+                }
+            ]
+        )
+
+        result = lookup_actual_strikeouts(
+            starts=starts,
+            pitcher="Max Fried",
+            opponent_team="SF",
+            game_date=pd.Timestamp("2026-03-25"),
+            home_start=False,
+        )
+
+        self.assertEqual(result, 4.0)
 
     def test_compare_prediction_to_line_uses_over_probability_for_over_calls(self) -> None:
         comparison = compare_prediction_to_line(

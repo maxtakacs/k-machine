@@ -52,7 +52,7 @@ from k_machine.odds.service import (
     line_context_to_comparison,
 )
 from k_machine.predict.service import load_model_bundle, predict_matchup
-from k_machine.runtime.sync import ensure_runtime_current
+from k_machine.runtime.sync import RuntimeSyncResult, ensure_runtime_current
 from k_machine.settings import (
     clear_odds_api_key,
     effective_odds_api_key,
@@ -155,6 +155,23 @@ def load_app_state() -> AppState:
         feature_catalog=FEATURE_CATALOG,
         sync_message=sync_result.message,
     )
+
+
+def refresh_app_state_from_sync(
+    app_state: AppState,
+    sync_result: RuntimeSyncResult,
+    *,
+    active_spec_name: str | None = None,
+) -> None:
+    resolved_active_spec_name = active_spec_name or app_state.active_spec_name
+    app_state.starts = sync_result.starts
+    if resolved_active_spec_name in sync_result.models:
+        app_state.active_model, app_state.active_metadata = sync_result.models[resolved_active_spec_name]
+        app_state.active_spec_name = resolved_active_spec_name
+    app_state.pitchers = sorted(sync_result.starts["player_name"].dropna().unique().tolist())
+    app_state.teams = sorted(sync_result.starts["batting_team"].dropna().unique().tolist())
+    app_state.source_max_date = sync_result.starts["game_date"].max()
+    app_state.sync_message = sync_result.message
 
 
 def create_app() -> Flask:
@@ -744,6 +761,9 @@ def create_app() -> Flask:
     def leaderboard_page() -> str:
         context = base_context()
         try:
+            sync_result = ensure_runtime_current(requested_spec_names=[app_state.active_spec_name])
+            refresh_app_state_from_sync(app_state, sync_result)
+            context = base_context()
             trained_specs = [spec for spec in context["saved_specs"] if bool(spec.get("has_trained_model"))]
             spec_names = [str(spec["name"]) for spec in trained_specs]
             model_bundles: dict[str, tuple[object, dict]] = {}

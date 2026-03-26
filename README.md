@@ -219,6 +219,8 @@ The local Flask app currently includes:
 - a dedicated ATS leaderboard page for saved specs with a responsive card layout
 - per-model leaderboard card expansions showing ATS performance against each stored bookmaker quote directly
   - leaderboard navigation now grades only already-trained spec artifacts instead of trying to retrain every saved spec during page load
+  - leaderboard loads now resync the local runtime snapshot before grading so newly collected results can settle without restarting the app
+  - ATS settlement resolves pitcher-name format differences between saved line feeds and starter-table rows, including API-style `Last, First` storage
 - a dismissible auto-refresh status banner
 - scroll-position restore after form-driven reloads and selection updates
 - shared styling for tuner controls, saved-spec actions, and select menus

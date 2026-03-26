@@ -306,8 +306,12 @@ def lookup_actual_strikeouts(
     home_start: bool,
 ) -> float | None:
     game_day = normalize_game_day(game_date)
+    try:
+        resolved_pitcher = resolve_pitcher_name(starts, pitcher)
+    except ValueError:
+        return None
     rows = starts[
-        (starts["player_name"] == pitcher)
+        (starts["player_name"] == resolved_pitcher)
         & (starts["batting_team"].str.upper() == normalize_team_code(opponent_team))
         & (starts["home_start"].astype(bool) == bool(home_start))
         & (pd.to_datetime(starts["game_date"]).dt.normalize() == game_day)
