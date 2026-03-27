@@ -200,7 +200,10 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             response = app.test_client().post("/leaderboard/sync", follow_redirects=True)
 
         self.assertEqual(response.status_code, 200)
-        sync_mock.assert_called_once_with(requested_spec_names=["active"])
+        sync_mock.assert_called_once_with(
+            requested_spec_names=["active"],
+            force_refresh_corpus=True,
+        )
         self.assertEqual(
             render_mock.call_args.kwargs["leaderboard_message"],
             "Checked 2 unsettled matchups and settled 1. 1 matchup still needs results.",

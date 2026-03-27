@@ -8,10 +8,40 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from k_machine.runtime.sync import _ensure_model_current
+from k_machine.runtime.sync import _corpus_is_current, _ensure_model_current
 
 
 class RuntimeSyncFallbackTests(unittest.TestCase):
+    def test_corpus_is_not_current_when_requested_end_is_today_but_starter_table_lags_yesterday(self) -> None:
+        metadata = {
+            "requested_end_date": "2026-03-27",
+            "included_game_types": ["R"],
+            "starter_date_max": "2026-03-25",
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            starter_table_path = Path(temp_dir) / "starter-table.parquet"
+            starter_table_path.write_text("placeholder", encoding="ascii")
+            with patch("k_machine.runtime.sync.STARTER_TABLE_PATH", starter_table_path):
+                result = _corpus_is_current(metadata, pd.Timestamp("2026-03-27"))
+
+        self.assertFalse(result)
+
+    def test_corpus_is_current_when_requested_end_is_today_and_starter_table_reaches_yesterday(self) -> None:
+        metadata = {
+            "requested_end_date": "2026-03-27",
+            "included_game_types": ["R"],
+            "starter_date_max": "2026-03-26",
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            starter_table_path = Path(temp_dir) / "starter-table.parquet"
+            starter_table_path.write_text("placeholder", encoding="ascii")
+            with patch("k_machine.runtime.sync.STARTER_TABLE_PATH", starter_table_path):
+                result = _corpus_is_current(metadata, pd.Timestamp("2026-03-27"))
+
+        self.assertTrue(result)
+
     def test_ensure_model_current_falls_back_to_existing_artifact_when_retrain_fails(self) -> None:
         starts = pd.DataFrame(
             [

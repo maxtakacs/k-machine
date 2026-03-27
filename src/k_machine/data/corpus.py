@@ -94,6 +94,18 @@ def monthly_cache_path(chunk_start: str, chunk_end: str) -> Path:
     return MONTHLY_CACHE_DIR / f"statcast_{chunk_start}_{chunk_end}.parquet"
 
 
+def _should_refresh_cached_chunk(chunk_start: str, *, requested_end: str) -> bool:
+    current_day = pd.Timestamp.today().normalize()
+    requested_end_date = pd.Timestamp(requested_end).normalize()
+    chunk_start_date = pd.Timestamp(chunk_start).normalize()
+    return (
+        requested_end_date.year == current_day.year
+        and requested_end_date.month == current_day.month
+        and chunk_start_date.year == current_day.year
+        and chunk_start_date.month == current_day.month
+    )
+
+
 def _fetch_statcast_chunk(chunk_start: str, chunk_end: str) -> pd.DataFrame:
     # pybaseball currently emits pandas FutureWarnings from its own internals.
     # Limit suppression to those known upstream deprecations at the integration boundary.
@@ -115,11 +127,16 @@ def fetch_statcast_corpus(start_date: str, end_date: str) -> pd.DataFrame:
     frames: list[pd.DataFrame] = []
     for chunk_start, chunk_end in month_chunks(start_date, end_date):
         cache_path = monthly_cache_path(chunk_start, chunk_end)
-        if cache_path.exists():
+        refresh_cached_chunk = cache_path.exists() and _should_refresh_cached_chunk(
+            chunk_start,
+            requested_end=end_date,
+        )
+        if cache_path.exists() and not refresh_cached_chunk:
             frame = pd.read_parquet(cache_path)
             print(f"Loaded cached Statcast chunk {cache_path.name} ({len(frame):,} rows)")
         else:
-            print(f"Fetching Statcast data for {chunk_start} to {chunk_end}")
+            action = "Refreshing" if refresh_cached_chunk else "Fetching"
+            print(f"{action} Statcast data for {chunk_start} to {chunk_end}")
             frame = _fetch_statcast_chunk(chunk_start, chunk_end)
             frame.to_parquet(cache_path, index=False)
             print(f"Cached {cache_path.name} ({len(frame):,} rows)")

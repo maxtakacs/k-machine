@@ -824,7 +824,14 @@ def create_app() -> Flask:
         context = base_context()
         try:
             before_sync = summarize_ats_line_database(starts=app_state.starts)
-            leaderboard_result = populate_leaderboard_result(context, refresh_runtime=True)
+            sync_result = ensure_runtime_current(
+                requested_spec_names=[app_state.active_spec_name],
+                force_refresh_corpus=True,
+            )
+            refresh_app_state_from_sync(app_state, sync_result)
+            context.clear()
+            context.update(base_context())
+            leaderboard_result = populate_leaderboard_result(context, refresh_runtime=False)
             after_sync = leaderboard_result["line_database"]
             unsettled_before = int(before_sync["unsettled_matchups"])
             unsettled_after = int(after_sync["unsettled_matchups"])

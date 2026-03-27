@@ -49,6 +49,13 @@ def _today_floor(today: pd.Timestamp | None) -> pd.Timestamp:
     return pd.to_datetime(today or pd.Timestamp.today()).normalize()
 
 
+def _expected_starter_date_max(today: pd.Timestamp, requested_end: str) -> pd.Timestamp:
+    requested_end_date = pd.to_datetime(requested_end).normalize()
+    if requested_end_date >= today:
+        return today - pd.Timedelta(days=1)
+    return requested_end_date
+
+
 def _active_training_config() -> tuple[str, list[str], str, str, dict[str, object]]:
     active_spec = load_spec()
     return (
@@ -71,7 +78,12 @@ def _corpus_is_current(corpus_metadata: dict | None, today: pd.Timestamp) -> boo
     requested_end = corpus_metadata.get("requested_end_date")
     if not requested_end:
         return False
-    return pd.to_datetime(requested_end).normalize() >= today
+    starter_date_max = corpus_metadata.get("starter_date_max")
+    if not starter_date_max:
+        return False
+    if pd.to_datetime(requested_end).normalize() < today:
+        return pd.to_datetime(starter_date_max).normalize() >= pd.to_datetime(requested_end).normalize()
+    return pd.to_datetime(starter_date_max).normalize() >= _expected_starter_date_max(today, requested_end)
 
 
 def _ensure_model_current(
@@ -154,6 +166,7 @@ def _ensure_model_current(
 def ensure_runtime_current(
     today: pd.Timestamp | None = None,
     requested_spec_names: list[str] | None = None,
+    force_refresh_corpus: bool = False,
 ) -> RuntimeSyncResult:
     current_day = _today_floor(today)
     corpus_metadata = _load_json(CORPUS_METADATA_PATH)
@@ -162,7 +175,7 @@ def ensure_runtime_current(
     model_updates: dict[str, bool] = {}
     model_fallbacks: dict[str, bool] = {}
 
-    if _corpus_is_current(corpus_metadata, current_day):
+    if not force_refresh_corpus and _corpus_is_current(corpus_metadata, current_day):
         starts = load_starter_table()
     else:
         _, starts, corpus_metadata = build_training_corpus(CORPUS_START_DATE, current_day.strftime("%Y-%m-%d"))

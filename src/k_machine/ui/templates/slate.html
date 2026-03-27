@@ -435,7 +435,10 @@
                   </details>
                   {% endif %}
                   {% else %}
-                  -
+                  <div>-</div>
+                  <div class="table-subtext">
+                    {{ first_line.message if first_line and first_line.message else "No line" }}
+                  </div>
                   {% endif %}
                 </td>
                 {% endif %}
@@ -455,7 +458,7 @@
                     {% if line_info and line_info.available %}
                     {{ line_info.predicted_side|upper }} {{ "%+.2f"|format(line_info.predicted_edge) }} · {{ "%.0f%%"|format(line_info.clear_line_probability * 100) if line_info.clear_line_probability is not none else "N/A" }}
                     {% else %}
-                    No line
+                    {{ line_info.message if line_info and line_info.message else "No line" }}
                     {% endif %}
                   </div>
                   {% endif %}
