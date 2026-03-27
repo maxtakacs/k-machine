@@ -45,7 +45,7 @@ from k_machine.dates import human_date
 from k_machine.features.baseline import resolve_pitcher_name
 from k_machine.lineups.service import build_matchup_lineup_context
 from k_machine.models.training import save_trained_model, train_feature_model
-from k_machine.odds.leaderboard import build_ats_leaderboard
+from k_machine.odds.leaderboard import build_ats_leaderboard, summarize_ats_line_database
 from k_machine.odds.service import (
     build_matchup_line_context,
     line_comparison_allowed_for_date,
@@ -405,6 +405,53 @@ def create_app() -> Flask:
         today = pd.Timestamp.today().normalize()
         return bool(compare_to_line and normalized_game_date >= today and not effective_odds_api_key_present())
 
+    def populate_leaderboard_result(
+        context: dict,
+        *,
+        refresh_runtime: bool,
+    ) -> dict:
+        if refresh_runtime:
+            sync_result = ensure_runtime_current(requested_spec_names=[app_state.active_spec_name])
+            refresh_app_state_from_sync(app_state, sync_result)
+            context.clear()
+            context.update(base_context())
+        trained_specs = [spec for spec in context["saved_specs"] if bool(spec.get("has_trained_model"))]
+        spec_names = [str(spec["name"]) for spec in trained_specs]
+        model_bundles: dict[str, tuple[object, dict]] = {}
+        for spec in trained_specs:
+            spec_name = str(spec["name"])
+            if spec_name == app_state.active_spec_name:
+                model_bundles[spec_name] = (app_state.active_model, app_state.active_metadata)
+                continue
+            model_type = normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE))
+            model_path, metadata_path = spec_model_artifact_paths(spec_name, model_type)
+            try:
+                model_bundles[spec_name] = load_model_bundle(model_path, metadata_path)
+            except FileNotFoundError:
+                continue
+
+        skipped_specs = [
+            str(spec["name"])
+            for spec in context["saved_specs"]
+            if not bool(spec.get("has_trained_model"))
+        ]
+        context["sync_message"] = (
+            app_state.sync_message
+            if not skipped_specs
+            else (
+                f"{app_state.sync_message} "
+                "Skipped leaderboard grading for specs without trained artifacts: "
+                f"{', '.join(skipped_specs)}."
+            )
+        )
+        leaderboard_result = build_ats_leaderboard(
+            starts=app_state.starts,
+            model_bundles=model_bundles,
+            spec_names=spec_names,
+        )
+        context["leaderboard_result"] = leaderboard_result
+        return leaderboard_result
+
     def base_context() -> dict:
         active_spec = load_spec()
         active_model_type = normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE))
@@ -428,6 +475,7 @@ def create_app() -> Flask:
             "current_return_to": current_return_to(),
             "source_max_date": app_state.source_max_date.strftime("%Y-%m-%d"),
             "sync_message": app_state.sync_message,
+            "leaderboard_message": request.args.get("leaderboard_message", "").strip() or None,
             "result": None,
             "results": [],
             "error": None,
@@ -640,6 +688,8 @@ def create_app() -> Flask:
 
         sync_result = ensure_runtime_current(requested_spec_names=requested_spec_names)
         context["sync_message"] = sync_result.message
+        if any(sync_result.model_fallbacks.values()):
+            context["slate_warning"] = sync_result.message
         context["_runtime_starts"] = sync_result.starts
         slate_result = project_daily_slate(
             starts=sync_result.starts,
@@ -761,43 +811,41 @@ def create_app() -> Flask:
     def leaderboard_page() -> str:
         context = base_context()
         try:
-            sync_result = ensure_runtime_current(requested_spec_names=[app_state.active_spec_name])
-            refresh_app_state_from_sync(app_state, sync_result)
-            context = base_context()
-            trained_specs = [spec for spec in context["saved_specs"] if bool(spec.get("has_trained_model"))]
-            spec_names = [str(spec["name"]) for spec in trained_specs]
-            model_bundles: dict[str, tuple[object, dict]] = {}
-            for spec in trained_specs:
-                spec_name = str(spec["name"])
-                if spec_name == app_state.active_spec_name:
-                    model_bundles[spec_name] = (app_state.active_model, app_state.active_metadata)
-                    continue
-                model_type = normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE))
-                model_path, metadata_path = spec_model_artifact_paths(spec_name, model_type)
-                try:
-                    model_bundles[spec_name] = load_model_bundle(model_path, metadata_path)
-                except FileNotFoundError:
-                    continue
+            populate_leaderboard_result(
+                context,
+                refresh_runtime=not bool(context.get("leaderboard_message")),
+            )
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_leaderboard(context)
 
-            skipped_specs = [
-                str(spec["name"])
-                for spec in context["saved_specs"]
-                if not bool(spec.get("has_trained_model"))
-            ]
-            context["sync_message"] = (
-                app_state.sync_message
-                if not skipped_specs
-                else (
-                    f"{app_state.sync_message} "
-                    "Skipped leaderboard grading for specs without trained artifacts: "
-                    f"{', '.join(skipped_specs)}."
+    @app.post("/leaderboard/sync")
+    def leaderboard_sync() -> str:
+        context = base_context()
+        try:
+            before_sync = summarize_ats_line_database(starts=app_state.starts)
+            leaderboard_result = populate_leaderboard_result(context, refresh_runtime=True)
+            after_sync = leaderboard_result["line_database"]
+            unsettled_before = int(before_sync["unsettled_matchups"])
+            unsettled_after = int(after_sync["unsettled_matchups"])
+            settled_now = max(unsettled_before - unsettled_after, 0)
+            if int(before_sync["selected_lines"]) == 0:
+                context["leaderboard_message"] = "No saved matchups are available for leaderboard result sync."
+            elif unsettled_before == 0:
+                context["leaderboard_message"] = "All saved leaderboard matchups were already settled."
+            elif settled_now > 0:
+                context["leaderboard_message"] = (
+                    f"Checked {unsettled_before} unsettled matchup"
+                    f"{'' if unsettled_before == 1 else 's'} and settled {settled_now}. "
+                    f"{unsettled_after} matchup{'' if unsettled_after == 1 else 's'} "
+                    f"still {'needs' if unsettled_after == 1 else 'need'} results."
                 )
-            )
-            context["leaderboard_result"] = build_ats_leaderboard(
-                starts=app_state.starts,
-                model_bundles=model_bundles,
-                spec_names=spec_names,
-            )
+            else:
+                context["leaderboard_message"] = (
+                    f"Checked {unsettled_before} unsettled matchup"
+                    f"{'' if unsettled_before == 1 else 's'} and did not find any new final results yet."
+                )
+            return redirect(url_for("leaderboard_page", leaderboard_message=context["leaderboard_message"]))
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_leaderboard(context)

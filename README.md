@@ -34,9 +34,13 @@ It currently supports:
 - comparing projections to strikeout betting lines
 - showing the displayed line-clear percentage in the direction of the model call rather than always as over probability
 - attempting live line pulls for any future slate date when compare-to-line is enabled, not just the next day
+- retrying The Odds API requests with bounded backoff when HTTP 429 rate limits occur so missed lines can still be fetched
 - converting point forecasts into Poisson-based line-clear probabilities, fair prices, and EV summaries
 - caching live betting lines locally for reuse
+- skipping repeat provider pulls for exact matchup keys when local quotes already exist (including accented/unaccented pitcher-name variants)
 - normalizing sportsbook pitcher-name formats against local starter-table names so live line matches work on future slates
+- stripping diacritics during pitcher-name normalization (for example `Sánchez` vs `Sanchez`) so line pulls and saves do not miss accented names
+- using the same normalized matching for cached selected-line lookups so accented names still resolve to displayed slate lines
 - defaulting automated daily line pulls to today's slate, while keeping explicit future-date line requests available
 - computing ATS-style model evaluation metrics when historical lines exist in the local cache
 
@@ -204,6 +208,7 @@ The local Flask app currently includes:
 - warning badges for TBD starters, doubleheaders, source notes, and unstable schedule states on both slate preview cards and projection rows
 - lineup status messaging that clearly shows whether each prediction used an official, projected, historical, or fallback lineup context
 - slate projection rows now show only the concise lineup status label in the UI, for example `Lineup confirmed`
+- click-to-sort model columns in the slate projection table by absolute projection-vs-line discrepancy (largest edge first, regardless of over/under sign)
 - slate export controls for CSV and JSON plus one-click local report saves
 - source freshness metadata showing when the schedule/probable-starter feed was last refreshed
 - timed status popups that begin fading after 10 seconds and auto-dismiss after 15 seconds across the UI
@@ -220,7 +225,9 @@ The local Flask app currently includes:
 - per-model leaderboard card expansions showing ATS performance against each stored bookmaker quote directly
   - leaderboard navigation now grades only already-trained spec artifacts instead of trying to retrain every saved spec during page load
   - leaderboard loads now resync the local runtime snapshot before grading so newly collected results can settle without restarting the app
+  - the leaderboard line-database panel now includes a `Sync Unsettled Results` action that reruns settlement checks for every pending saved matchup and reports how many new results were found
   - ATS settlement resolves pitcher-name format differences between saved line feeds and starter-table rows, including API-style `Last, First` storage
+- custom slate requests now fall back to an existing saved artifact when a selected spec cannot be refreshed for the current training window, instead of failing the whole run
 - a dismissible auto-refresh status banner
 - scroll-position restore after form-driven reloads and selection updates
 - shared styling for tuner controls, saved-spec actions, and select menus

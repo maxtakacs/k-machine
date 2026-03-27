@@ -3,7 +3,10 @@ from __future__ import annotations
 import os
 import statistics
 import sys
+import time
+import unicodedata
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from typing import Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -24,10 +27,16 @@ ODDS_API_BASE_URL = "https://api.the-odds-api.com/v4"
 ODDS_API_SPORT = "baseball_mlb"
 ODDS_API_MARKET = "pitcher_strikeouts"
 ODDS_LOCAL_TIMEZONE = "America/New_York"
+ODDS_API_RATE_LIMIT_STATUS = 429
+ODDS_API_MAX_RATE_LIMIT_RETRIES = max(int(os.environ.get("ODDS_API_MAX_RATE_LIMIT_RETRIES", "4")), 0)
+ODDS_API_RETRY_BASE_SECONDS = max(float(os.environ.get("ODDS_API_RETRY_BASE_SECONDS", "2.0")), 0.1)
+ODDS_API_RETRY_MAX_WAIT_SECONDS = max(float(os.environ.get("ODDS_API_RETRY_MAX_WAIT_SECONDS", "90.0")), 1.0)
 
 
 def normalize_pitcher_key(name: str) -> str:
-    normalized = " ".join((name or "").casefold().replace(".", " ").split())
+    normalized = unicodedata.normalize("NFKD", name or "")
+    normalized = "".join(character for character in normalized if not unicodedata.combining(character))
+    normalized = " ".join(normalized.casefold().replace(".", " ").split())
     if "," in normalized:
         parts = [part.strip() for part in normalized.split(",") if part.strip()]
         if len(parts) >= 2:
@@ -363,6 +372,58 @@ def _odds_api_key() -> str | None:
     return value or None
 
 
+def _retry_wait_seconds(response: requests.Response | None, attempt: int) -> float:
+    if response is not None:
+        retry_after = response.headers.get("Retry-After")
+        if retry_after:
+            text_value = str(retry_after).strip()
+            try:
+                return min(max(float(text_value), 0.1), ODDS_API_RETRY_MAX_WAIT_SECONDS)
+            except ValueError:
+                try:
+                    retry_time = parsedate_to_datetime(text_value)
+                except (TypeError, ValueError):
+                    retry_time = None
+                if retry_time is not None:
+                    now = pd.Timestamp.utcnow().to_pydatetime()
+                    retry_timestamp = retry_time if retry_time.tzinfo is not None else retry_time.replace(tzinfo=now.tzinfo)
+                    wait_seconds = (retry_timestamp - now).total_seconds()
+                    if wait_seconds > 0:
+                        return min(wait_seconds, ODDS_API_RETRY_MAX_WAIT_SECONDS)
+    backoff = ODDS_API_RETRY_BASE_SECONDS * (2**max(attempt - 1, 0))
+    return min(backoff, ODDS_API_RETRY_MAX_WAIT_SECONDS)
+
+
+def _odds_get_with_retry(*, url: str, params: dict[str, str], timeout: int, context: str) -> requests.Response:
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            response = requests.get(url, params=params, timeout=timeout)
+            response.raise_for_status()
+            return response
+        except requests.RequestException as error:
+            status_code = (
+                error.response.status_code
+                if isinstance(error, requests.HTTPError) and error.response is not None
+                else None
+            )
+            retries_remaining = ODDS_API_MAX_RATE_LIMIT_RETRIES - (attempt - 1)
+            if status_code == ODDS_API_RATE_LIMIT_STATUS and retries_remaining > 0:
+                wait_seconds = _retry_wait_seconds(error.response, attempt)
+                print(
+                    (
+                        "[odds] rate limited"
+                        f" ({context}): retrying in {wait_seconds:.1f}s "
+                        f"(attempt {attempt}/{ODDS_API_MAX_RATE_LIMIT_RETRIES + 1})"
+                    ),
+                    file=sys.stderr,
+                )
+                time.sleep(wait_seconds)
+                continue
+            raise
+
+
 def _log_odds_request_error(*, context: str, error: requests.RequestException) -> None:
     message = f"[odds] request failed ({context}): {error}"
     if isinstance(error, requests.HTTPError) and error.response is not None:
@@ -383,12 +444,12 @@ def _log_odds_request_error(*, context: str, error: requests.RequestException) -
 
 
 def _fetch_events_for_date(game_date: pd.Timestamp, api_key: str) -> list[dict]:
-    response = requests.get(
-        f"{ODDS_API_BASE_URL}/sports/{ODDS_API_SPORT}/events",
+    response = _odds_get_with_retry(
+        url=f"{ODDS_API_BASE_URL}/sports/{ODDS_API_SPORT}/events",
         params={"apiKey": api_key},
         timeout=30,
+        context=f"live events for {normalize_game_day(game_date).strftime('%Y-%m-%d')}",
     )
-    response.raise_for_status()
     events = response.json()
     target_day = normalize_game_day(game_date)
     return [
@@ -399,8 +460,8 @@ def _fetch_events_for_date(game_date: pd.Timestamp, api_key: str) -> list[dict]:
 
 
 def _fetch_event_props(event_id: str, api_key: str) -> dict:
-    response = requests.get(
-        f"{ODDS_API_BASE_URL}/sports/{ODDS_API_SPORT}/events/{event_id}/odds",
+    response = _odds_get_with_retry(
+        url=f"{ODDS_API_BASE_URL}/sports/{ODDS_API_SPORT}/events/{event_id}/odds",
         params={
             "apiKey": api_key,
             "regions": "us",
@@ -408,8 +469,8 @@ def _fetch_event_props(event_id: str, api_key: str) -> dict:
             "oddsFormat": "american",
         },
         timeout=30,
+        context=f"live props event {event_id}",
     )
-    response.raise_for_status()
     return response.json()
 
 
@@ -420,8 +481,8 @@ def _fetch_historical_events_for_date(
     api_key: str,
 ) -> dict:
     day = normalize_game_day(game_date)
-    response = requests.get(
-        f"{ODDS_API_BASE_URL}/historical/sports/{ODDS_API_SPORT}/events",
+    response = _odds_get_with_retry(
+        url=f"{ODDS_API_BASE_URL}/historical/sports/{ODDS_API_SPORT}/events",
         params={
             "apiKey": api_key,
             "date": f"{day.strftime('%Y-%m-%d')}T{snapshot_time_utc}",
@@ -430,8 +491,8 @@ def _fetch_historical_events_for_date(
             "dateFormat": "iso",
         },
         timeout=30,
+        context=f"historical events for {day.strftime('%Y-%m-%d')}",
     )
-    response.raise_for_status()
     return response.json()
 
 
@@ -441,8 +502,8 @@ def _fetch_historical_event_props(
     snapshot_date: str,
     api_key: str,
 ) -> dict:
-    response = requests.get(
-        f"{ODDS_API_BASE_URL}/historical/sports/{ODDS_API_SPORT}/events/{event_id}/odds",
+    response = _odds_get_with_retry(
+        url=f"{ODDS_API_BASE_URL}/historical/sports/{ODDS_API_SPORT}/events/{event_id}/odds",
         params={
             "apiKey": api_key,
             "regions": "us",
@@ -451,8 +512,8 @@ def _fetch_historical_event_props(
             "date": snapshot_date,
         },
         timeout=30,
+        context=f"historical props event {event_id}",
     )
-    response.raise_for_status()
     return response.json()
 
 
@@ -525,7 +586,7 @@ def refresh_live_lines_for_matchups(
             target_matchups,
             source_prefix="the_odds_api_",
         )
-        skipped_cached = len(cached_matchups)
+        skipped_cached += len(cached_matchups)
     if not target_matchups:
         return OddsFetchSummary(len(matchups), 0, skipped_cached, 0, 0)
 
@@ -615,7 +676,7 @@ def backfill_historical_lines_for_matchups(
             target_matchups,
             source_prefix="the_odds_api_historical",
         )
-        skipped_cached = len(cached_matchups)
+        skipped_cached += len(cached_matchups)
     if not target_matchups:
         return OddsFetchSummary(len(matchups), 0, skipped_cached, 0, 0)
 

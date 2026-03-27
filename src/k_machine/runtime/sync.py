@@ -35,6 +35,7 @@ class RuntimeSyncResult:
     models: dict[str, tuple[object, dict]]
     corpus_updated: bool
     model_updates: dict[str, bool]
+    model_fallbacks: dict[str, bool]
     message: str
 
 
@@ -81,7 +82,7 @@ def _ensure_model_current(
     selected_features: list[str],
     training_window: str,
     model_params: dict[str, object],
-) -> tuple[object, dict, bool, str]:
+) -> tuple[object, dict, bool, bool, str]:
     model_path, metadata_path = spec_model_artifact_paths(spec_name, model_type)
     source_max_date = starts["game_date"].max().strftime("%Y-%m-%d")
     model_metadata = _load_json(metadata_path)
@@ -99,20 +100,31 @@ def _ensure_model_current(
 
     if model_is_current:
         model, metadata = load_model_bundle(model_path, metadata_path)
-        return model, metadata, False, (
+        return model, metadata, False, False, (
             f"{model_type} is already current through {source_max_date} "
             f"with training window '{training_window}'."
         )
 
-    trained_model, metrics = train_feature_model(
-        starts=starts,
-        selected_features=selected_features,
-        training_cutoff=starts["game_date"].max(),
-        training_window=training_window,
-        model_type=model_type,
-        model_params=model_params,
-        test_fraction=0.2,
-    )
+    try:
+        trained_model, metrics = train_feature_model(
+            starts=starts,
+            selected_features=selected_features,
+            training_cutoff=starts["game_date"].max(),
+            training_window=training_window,
+            model_type=model_type,
+            model_params=model_params,
+            test_fraction=0.2,
+        )
+    except Exception as exc:  # noqa: BLE001
+        if not model_path.exists() or model_metadata is None:
+            raise
+        model, metadata = load_model_bundle(model_path, metadata_path)
+        previous_source_max_date = str(metadata.get("metrics", {}).get("source_max_date") or "unknown date")
+        return model, metadata, False, True, (
+            f"Kept existing spec '{spec_name}' ({model_type}) trained through {previous_source_max_date} "
+            f"because retraining through {source_max_date} failed: {exc}"
+        )
+
     save_trained_model(
         model=trained_model,
         selected_features=selected_features,
@@ -134,7 +146,7 @@ def _ensure_model_current(
         "runtime_backend": model_runtime_backend(model_type),
         "artifact_strategy": model_artifact_strategy(model_type),
     }
-    return trained_model, metadata, True, (
+    return trained_model, metadata, True, False, (
         f"Retrained spec '{spec_name}' ({model_type}) through {source_max_date} using the '{training_window}' training window."
     )
 
@@ -148,6 +160,7 @@ def ensure_runtime_current(
     corpus_updated = False
     messages: list[str] = []
     model_updates: dict[str, bool] = {}
+    model_fallbacks: dict[str, bool] = {}
 
     if _corpus_is_current(corpus_metadata, current_day):
         starts = load_starter_table()
@@ -171,7 +184,7 @@ def ensure_runtime_current(
         training_window = normalize_training_window(spec.get("training_window", DEFAULT_TRAINING_WINDOW))
         model_type = normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE))
         model_params = normalize_model_params(model_type, spec.get("model_params", {}))
-        model, metadata, updated, message = _ensure_model_current(
+        model, metadata, updated, fallback_used, message = _ensure_model_current(
             starts=starts,
             spec_name=spec_name,
             model_type=model_type,
@@ -181,11 +194,12 @@ def ensure_runtime_current(
         )
         model_bundles[spec_name] = (model, metadata)
         model_updates[spec_name] = updated
+        model_fallbacks[spec_name] = fallback_used
         model_messages.append(message)
 
     if corpus_updated:
         messages.extend(model_messages)
-    elif any(model_updates.values()):
+    elif any(model_updates.values()) or any(model_fallbacks.values()):
         messages.extend(model_messages)
     else:
         source_max_date = starts["game_date"].max().strftime("%Y-%m-%d")
@@ -200,5 +214,6 @@ def ensure_runtime_current(
         models=model_bundles,
         corpus_updated=corpus_updated,
         model_updates=model_updates,
+        model_fallbacks=model_fallbacks,
         message=" ".join(messages),
     )

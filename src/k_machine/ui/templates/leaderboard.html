@@ -46,15 +46,33 @@
     </section>
     {% endif %}
 
+    {% if leaderboard_message %}
+    <section class="message">
+      <strong>Leaderboard sync</strong>
+      <p>{{ leaderboard_message }}</p>
+    </section>
+    {% endif %}
+
     <div class="panel-block no-divider">
       <div class="block-header">
         <div>
           <p class="eyebrow">Line Database</p>
           <h2>Line database.</h2>
         </div>
-        <p class="block-copy">
-          Stored quotes and selected lines used for ATS grading.
-        </p>
+        <div class="leaderboard-block-actions">
+          <p class="block-copy">
+            Stored quotes and selected lines used for ATS grading.
+          </p>
+          <form class="leaderboard-sync-form" method="post" action="{{ url_for('leaderboard_sync') }}">
+            <button
+              class="secondary-button"
+              type="submit"
+              {% if leaderboard_result and leaderboard_result.line_database.selected_lines == 0 %}disabled{% endif %}
+            >
+              Sync Unsettled Results
+            </button>
+          </form>
+        </div>
       </div>
 
       {% if leaderboard_result %}

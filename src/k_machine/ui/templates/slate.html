@@ -364,7 +364,7 @@
           </div>
         </div>
         <div class="table-shell">
-          <table class="slate-table">
+          <table class="slate-table" data-line-discrepancy-sort="{{ 1 if slate_result.compare_to_line else 0 }}">
             <thead>
               <tr>
                 <th>Pitcher</th>
@@ -375,8 +375,19 @@
                 {% endif %}
                 {% for spec_name in slate_result.selected_spec_names %}
                 {% set spec = saved_spec_lookup.get(spec_name, {}) %}
-                <th>
-                  {{ spec_name }}
+                <th class="sortable-model-header-cell">
+                  <button
+                    type="button"
+                    class="model-sort-button"
+                    data-model-sort-header
+                    data-spec-name="{{ spec_name }}"
+                    aria-label="Sort by {{ spec_name }} line discrepancy"
+                    aria-pressed="false"
+                    {% if not slate_result.compare_to_line %}disabled{% endif %}
+                  >
+                    <span class="model-sort-name">{{ spec_name }}</span>
+                    <span class="model-sort-indicator" aria-hidden="true">↕</span>
+                  </button>
                   <div class="table-subtext">{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type or "Unknown model" }}</div>
                 </th>
                 {% endfor %}
@@ -429,12 +440,17 @@
                 </td>
                 {% endif %}
                 {% for spec_name in slate_result.selected_spec_names %}
-                <td>
-                  {% set projection_detail = row.projection_details[spec_name] %}
+                {% set projection_detail = row.projection_details[spec_name] %}
+                {% set line_info = row.line_comparisons[spec_name] if slate_result.compare_to_line else none %}
+                {% set discrepancy = (line_info.predicted_edge|abs) if (line_info and line_info.available and line_info.predicted_edge is not none) else none %}
+                <td
+                  data-model-projection-cell
+                  data-spec-name="{{ spec_name }}"
+                  data-line-discrepancy="{{ "%.6f"|format(discrepancy) if discrepancy is not none else "" }}"
+                >
                   {% if row.projections[spec_name] is not none %}
                   <div>{{ "%.2f"|format(row.projections[spec_name]) }}</div>
                   {% if slate_result.compare_to_line %}
-                  {% set line_info = row.line_comparisons[spec_name] %}
                   <div class="table-subtext">
                     {% if line_info and line_info.available %}
                     {{ line_info.predicted_side|upper }} {{ "%+.2f"|format(line_info.predicted_edge) }} · {{ "%.0f%%"|format(line_info.clear_line_probability * 100) if line_info.clear_line_probability is not none else "N/A" }}

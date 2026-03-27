@@ -481,6 +481,16 @@ button {
   font-size: clamp(1.75rem, 2.6vw, 2.5rem);
 }
 
+.leaderboard-block-actions {
+  display: grid;
+  gap: 12px;
+  justify-items: end;
+}
+
+.leaderboard-sync-form {
+  margin: 0;
+}
+
 .dashboard-intro-grid {
   margin-bottom: 0;
 }
@@ -622,6 +632,7 @@ button {
 .global-api-form input,
 .global-api-form button,
 .feature-impact-refresh-form button,
+.leaderboard-sync-form button,
 .tuner-actions button,
 .spec-action-form button,
 .spec-action-form input[type="text"],
@@ -687,6 +698,7 @@ button {
 .slate-form button,
 .global-api-form button,
 .feature-impact-refresh-form button,
+.leaderboard-sync-form button,
 .tuner-actions button,
 .load-form button,
 .spec-action-form button,
@@ -714,6 +726,7 @@ button {
 .slate-form button:hover,
 .global-api-form button:hover,
 .feature-impact-refresh-form button:hover,
+.leaderboard-sync-form button:hover,
 .tuner-actions button:hover,
 .load-form button:hover,
 .spec-action-form button:hover,
@@ -723,6 +736,7 @@ button {
 .slate-form button:focus-visible,
 .global-api-form button:focus-visible,
 .feature-impact-refresh-form button:focus-visible,
+.leaderboard-sync-form button:focus-visible,
 .tuner-actions button:focus-visible,
 .load-form button:focus-visible,
 .spec-action-form button:focus-visible,
@@ -1426,6 +1440,34 @@ button {
   text-transform: uppercase;
 }
 
+.sortable-model-header-cell {
+  white-space: nowrap;
+}
+
+.model-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+.model-sort-button:disabled {
+  cursor: default;
+  opacity: 0.8;
+}
+
+.model-sort-button .model-sort-indicator {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
 .slate-table tbody tr:nth-child(even) {
   background: rgba(255, 255, 255, 0.015);
 }
@@ -1618,6 +1660,16 @@ button {
   margin-top: 0;
 }
 
+.leaderboard-sync-form button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+  transform: none;
+  box-shadow:
+    0 10px 18px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  filter: none;
+}
+
 .tuner-overview-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr);
@@ -1769,6 +1821,10 @@ button {
   .tuner-result .summary-grid,
   .leaderboard-card-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .leaderboard-block-actions {
+    justify-items: start;
   }
 
   .leaderboard-card-grid,

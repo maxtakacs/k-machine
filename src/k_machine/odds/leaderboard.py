@@ -26,6 +26,55 @@ def _bucket_labels() -> list[str]:
     return [str(bucket["label"]) for bucket in ATS_EDGE_BUCKETS]
 
 
+def collect_ats_evaluation_rows(
+    *,
+    starts: pd.DataFrame,
+    selected_lines: list[dict] | None = None,
+    line_history: list[dict] | None = None,
+) -> tuple[list[dict], dict[str, int]]:
+    available_selected_lines = selected_lines if selected_lines is not None else load_selected_lines()
+    available_line_history = line_history if line_history is not None else load_line_history()
+    evaluation_rows: list[dict] = []
+    for line in available_selected_lines:
+        game_date = normalize_game_day(pd.to_datetime(line["game_date"]))
+        actual_strikeouts = lookup_actual_strikeouts(
+            starts=starts,
+            pitcher=str(line["pitcher"]),
+            opponent_team=str(line["opponent_team"]),
+            game_date=game_date,
+            home_start=bool(line["home_start"]),
+        )
+        if actual_strikeouts is None:
+            continue
+        evaluation_rows.append(
+            {
+                "line": line,
+                "game_date": game_date,
+                "actual_strikeouts": actual_strikeouts,
+            }
+        )
+    return evaluation_rows, {
+        "history_quotes": len(available_line_history),
+        "selected_lines": len(available_selected_lines),
+        "settled_matchups": len(evaluation_rows),
+        "unsettled_matchups": max(len(available_selected_lines) - len(evaluation_rows), 0),
+    }
+
+
+def summarize_ats_line_database(
+    *,
+    starts: pd.DataFrame,
+    selected_lines: list[dict] | None = None,
+    line_history: list[dict] | None = None,
+) -> dict[str, int]:
+    _, summary = collect_ats_evaluation_rows(
+        starts=starts,
+        selected_lines=selected_lines,
+        line_history=line_history,
+    )
+    return summary
+
+
 def classify_edge_bucket(predicted_edge: float) -> str | None:
     absolute_edge = abs(float(predicted_edge))
     for bucket in ATS_EDGE_BUCKETS:
@@ -180,39 +229,19 @@ def build_ats_leaderboard(
 ) -> dict:
     selected_lines = load_selected_lines()
     line_history = load_line_history()
+    evaluation_rows, line_database = collect_ats_evaluation_rows(
+        starts=starts,
+        selected_lines=selected_lines,
+        line_history=line_history,
+    )
     if not spec_names:
         return {
             "generated_at": _generated_at(),
-            "line_database": {
-                "history_quotes": len(line_history),
-                "selected_lines": len(selected_lines),
-                "settled_matchups": 0,
-                "unsettled_matchups": 0,
-            },
+            "line_database": line_database,
             "bucket_labels": _bucket_labels(),
             "windows": [],
         }
-
-    evaluation_rows: list[dict] = []
     today = pd.Timestamp.today().normalize()
-    for line in selected_lines:
-        game_date = normalize_game_day(pd.to_datetime(line["game_date"]))
-        actual_strikeouts = lookup_actual_strikeouts(
-            starts=starts,
-            pitcher=str(line["pitcher"]),
-            opponent_team=str(line["opponent_team"]),
-            game_date=game_date,
-            home_start=bool(line["home_start"]),
-        )
-        if actual_strikeouts is None:
-            continue
-        evaluation_rows.append(
-            {
-                "line": line,
-                "game_date": game_date,
-                "actual_strikeouts": actual_strikeouts,
-            }
-        )
 
     spec_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
     spec_book_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
@@ -332,12 +361,7 @@ def build_ats_leaderboard(
 
     return {
         "generated_at": _generated_at(),
-        "line_database": {
-            "history_quotes": len(line_history),
-            "selected_lines": len(selected_lines),
-            "settled_matchups": len(evaluation_rows),
-            "unsettled_matchups": max(len(selected_lines) - len(evaluation_rows), 0),
-        },
+        "line_database": line_database,
         "bucket_labels": _bucket_labels(),
         "windows": windows,
     }
