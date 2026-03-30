@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+import re
 
 import numpy as np
 import pandas as pd
@@ -245,12 +246,37 @@ def _monthly_cache_path(chunk_start: str, chunk_end: str) -> Path:
     return STATCAST_MONTHLY_DIR / f"statcast_{chunk_start}_{chunk_end}.parquet"
 
 
+_MONTHLY_CACHE_FILENAME_PATTERN = re.compile(r"^statcast_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.parquet$")
+
+
+@lru_cache(maxsize=256)
+def _resolved_monthly_cache_path(chunk_start: str, chunk_end: str) -> Path:
+    exact_path = _monthly_cache_path(chunk_start, chunk_end)
+    if exact_path.exists():
+        return exact_path
+
+    available_matches: list[tuple[pd.Timestamp, Path]] = []
+    for candidate in STATCAST_MONTHLY_DIR.glob(f"statcast_{chunk_start}_*.parquet"):
+        match = _MONTHLY_CACHE_FILENAME_PATTERN.match(candidate.name)
+        if not match or match.group(1) != chunk_start:
+            continue
+        available_matches.append((pd.to_datetime(match.group(2)).normalize(), candidate))
+    if not available_matches:
+        return exact_path
+
+    requested_end = pd.to_datetime(chunk_end).normalize()
+    covering_matches = [entry for entry in available_matches if entry[0] >= requested_end]
+    if covering_matches:
+        return min(covering_matches, key=lambda entry: entry[0])[1]
+    return max(available_matches, key=lambda entry: entry[0])[1]
+
+
 def _load_cached_statcast_window(start_date: pd.Timestamp, end_date: pd.Timestamp) -> pd.DataFrame:
     frames: list[pd.DataFrame] = []
     normalized_start = pd.to_datetime(start_date).normalize()
     normalized_end = pd.to_datetime(end_date).normalize()
     for chunk_start, chunk_end in _month_chunks(start_date, end_date):
-        path = _monthly_cache_path(chunk_start, chunk_end)
+        path = _resolved_monthly_cache_path(chunk_start, chunk_end)
         if not path.exists():
             continue
         try:

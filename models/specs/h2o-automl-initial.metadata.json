@@ -104,98 +104,98 @@
       "stopping_metric": "MAE",
       "include_algos": "GBM"
     },
-    "training_cutoff": "2025-09-28",
+    "training_cutoff": "2026-03-27",
     "training_window": "last_2_months",
-    "training_start_date": "2025-07-28",
-    "split_date": "2025-09-16",
-    "train_rows": 1334.0,
-    "test_rows": 354.0,
-    "mae": 1.9587523785476568,
-    "rmse": 2.434704836661573,
-    "r2": 0.09233169100322003,
-    "baseline_mae": 2.066932635377227,
+    "training_start_date": "2026-01-27",
+    "split_date": "2026-03-27",
+    "train_rows": 24.0,
+    "test_rows": 16.0,
+    "mae": 1.543459645683023,
+    "rmse": 2.4849155139155585,
+    "r2": -0.41264531590021947,
+    "baseline_mae": 1.5625,
     "decay_constant_days": 90.0,
-    "source_max_date": "2025-09-28",
+    "source_max_date": "2026-03-27",
     "feature_count": 78.0,
     "test_fraction": 0.2,
     "walk_forward": {
       "enabled": true,
       "split_count": 4,
-      "mae": 1.8660873993862355,
-      "rmse": 2.343747286676309,
-      "r2": 0.09742077387218023,
+      "mae": 2.41675267346778,
+      "rmse": 3.0266257395017684,
+      "r2": -1.1134943625424778,
       "folds": [
         {
           "fold_index": 1,
-          "train_rows": 340,
-          "valid_rows": 337,
-          "train_end_date": "2025-08-09",
-          "valid_start_date": "2025-08-09",
-          "valid_end_date": "2025-08-22",
-          "mae": 1.6785758892863962,
-          "rmse": 2.126631591554631,
-          "r2": 0.10721180285067411
+          "train_rows": 8,
+          "valid_rows": 8,
+          "train_end_date": "2026-03-26",
+          "valid_start_date": "2026-03-26",
+          "valid_end_date": "2026-03-26",
+          "mae": 3.0070547979664215,
+          "rmse": 3.2317667813191497,
+          "r2": -0.5508961898970488
         },
         {
           "fold_index": 2,
-          "train_rows": 677,
-          "valid_rows": 337,
-          "train_end_date": "2025-08-22",
-          "valid_start_date": "2025-08-22",
-          "valid_end_date": "2025-09-03",
-          "mae": 1.945088608420155,
-          "rmse": 2.3850018294442976,
-          "r2": 0.07940538772929051
+          "train_rows": 16,
+          "valid_rows": 8,
+          "train_end_date": "2026-03-26",
+          "valid_start_date": "2026-03-26",
+          "valid_end_date": "2026-03-26",
+          "mae": 3.3556045327982353,
+          "rmse": 4.1299166512410395,
+          "r2": -2.590781378146948
         },
         {
           "fold_index": 3,
-          "train_rows": 1014,
-          "valid_rows": 337,
-          "train_end_date": "2025-09-03",
-          "valid_start_date": "2025-09-03",
-          "valid_end_date": "2025-09-16",
-          "mae": 1.8867074508861301,
-          "rmse": 2.42345385619941,
-          "r2": 0.11764777470046561
+          "train_rows": 24,
+          "valid_rows": 8,
+          "train_end_date": "2026-03-26",
+          "valid_start_date": "2026-03-27",
+          "valid_end_date": "2026-03-27",
+          "mae": 1.3043513631064632,
+          "rmse": 2.1326278261945966,
+          "r2": -1.2919566337307664
         },
         {
           "fold_index": 4,
-          "train_rows": 1351,
-          "valid_rows": 337,
-          "train_end_date": "2025-09-16",
-          "valid_start_date": "2025-09-16",
-          "valid_end_date": "2025-09-28",
-          "mae": 1.9539776489522613,
-          "rmse": 2.4399018695068984,
-          "r2": 0.0854181302082907
+          "train_rows": 32,
+          "valid_rows": 8,
+          "train_end_date": "2026-03-27",
+          "valid_start_date": "2026-03-27",
+          "valid_end_date": "2026-03-27",
+          "mae": 2.0,
+          "rmse": 2.612191699252287,
+          "r2": -0.020343248395147784
         }
       ]
     },
     "ats": {
-      "line_coverage": 0.0,
-      "line_matched_games": 0,
-      "available_games": 354,
+      "line_coverage": 0.875,
+      "line_matched_games": 14,
+      "available_games": 16,
       "thresholds": {
         "0.0": {
-          "eligible": 0,
-          "wins": 0,
-          "losses": 0,
+          "eligible": 14,
+          "wins": 8,
+          "losses": 6,
           "pushes": 0,
-          "win_rate": null
+          "win_rate": 0.5714285714285714
         },
         "1.0": {
-          "eligible": 0,
-          "wins": 0,
-          "losses": 0,
+          "eligible": 8,
+          "wins": 4,
+          "losses": 4,
           "pushes": 0,
-          "win_rate": null
+          "win_rate": 0.5
         },
         "2.0": {
-          "eligible": 0,
-          "wins": 0,
-          "losses": 0,
+          "eligible": 2,
+          "wins": 1,
+          "losses": 1,
           "pushes": 0,
-          "win_rate": null
+          "win_rate": 0.5
         },
         "3.0": {
           "eligible": 0,
@@ -204,12 +204,82 @@
           "pushes": 0,
           "win_rate": null
         }
+      },
+      "market": {
+        "market_rows": 14,
+        "calibration_rows": 14,
+        "brier_score": 0.2911943663286281,
+        "log_loss": 0.8178365872880968,
+        "avg_over_probability": 0.36605205536894847,
+        "actual_over_rate": 0.5,
+        "positive_ev_rows": 14,
+        "avg_over_ev": -0.3009226641278883,
+        "avg_under_ev": 0.2307068953140686,
+        "recommended_bets": 14,
+        "recommended_pending": 0,
+        "recommended_wins": 7,
+        "recommended_losses": 7,
+        "recommended_pushes": 0,
+        "recommended_win_rate": 0.5,
+        "recommended_roi": -0.06284988683743745,
+        "avg_recommended_ev": 0.35664494139662456,
+        "avg_realized_edge": null,
+        "calibration_buckets": [
+          {
+            "bucket": "00-10%",
+            "count": 1,
+            "mean_probability": 0.09025997953071717,
+            "actual_rate": 1.0
+          },
+          {
+            "bucket": "10-20%",
+            "count": 1,
+            "mean_probability": 0.16231663518057654,
+            "actual_rate": 0.0
+          },
+          {
+            "bucket": "20-30%",
+            "count": 4,
+            "mean_probability": 0.2352353269573402,
+            "actual_rate": 0.5
+          },
+          {
+            "bucket": "30-40%",
+            "count": 3,
+            "mean_probability": 0.34165597485860705,
+            "actual_rate": 0.3333333333333333
+          },
+          {
+            "bucket": "40-50%",
+            "count": 2,
+            "mean_probability": 0.4382483760434087,
+            "actual_rate": 0.5
+          },
+          {
+            "bucket": "50-60%",
+            "count": 1,
+            "mean_probability": 0.5922087435747971,
+            "actual_rate": 1.0
+          },
+          {
+            "bucket": "60-70%",
+            "count": 1,
+            "mean_probability": 0.6745464911090818,
+            "actual_rate": 0.0
+          },
+          {
+            "bucket": "70-80%",
+            "count": 1,
+            "mean_probability": 0.7629909412781063,
+            "actual_rate": 1.0
+          }
+        ]
       }
     },
     "backend_summary": {
-      "leader_model_id": "GBM_1_AutoML_1_20260320_163129",
+      "leader_model_id": "GBM_5_AutoML_10_20260328_115507",
       "leader_algorithm": "gbm",
-      "project_name": "k_machine_h2o_automl_1334",
+      "project_name": "k_machine_h2o_automl_24",
       "include_algos": [
         "GBM"
       ]

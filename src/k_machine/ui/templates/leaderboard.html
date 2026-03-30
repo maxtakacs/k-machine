@@ -53,6 +53,20 @@
     </section>
     {% endif %}
 
+    {% if leaderboard_consensus_message %}
+    <section class="message">
+      <strong>Consensus groups</strong>
+      <p>{{ leaderboard_consensus_message }}</p>
+    </section>
+    {% endif %}
+
+    {% if leaderboard_consensus_error %}
+    <section class="message error">
+      <strong>Consensus groups</strong>
+      <p>{{ leaderboard_consensus_error }}</p>
+    </section>
+    {% endif %}
+
     <div class="panel-block no-divider">
       <div class="block-header">
         <div>
@@ -98,6 +112,217 @@
           <p>Saved lines waiting for final result rows in the local data.</p>
         </article>
       </div>
+      {% endif %}
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Custom Grouping</p>
+          <h2>Consensus ATS pane.</h2>
+        </div>
+        <p class="block-copy">
+          Pick two or more saved specs and grade only the matchups where every selected model lands on the same non-push side of the saved line.
+        </p>
+      </div>
+
+      {% set trained_specs = saved_specs | selectattr('has_trained_model') | list %}
+      <form class="leaderboard-consensus-form" method="post" action="{{ url_for('leaderboard_consensus_select') }}">
+        <div class="leaderboard-consensus-picker">
+          {% for spec in trained_specs %}
+          <label class="leaderboard-consensus-option">
+            <input
+              type="checkbox"
+              name="consensus_spec"
+              value="{{ spec.name }}"
+              onchange="this.form.requestSubmit()"
+              {% if spec.name in selected_consensus_spec_names %}checked{% endif %}
+            >
+            <span>
+              <strong>{{ spec.name }}</strong>
+              <small>{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type }}</small>
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="leaderboard-consensus-actions">
+          <button class="secondary-button" type="submit" name="clear_consensus" value="1">Clear</button>
+        </div>
+      </form>
+
+      <div class="leaderboard-consensus-toolbar">
+        <form class="leaderboard-consensus-save-form" method="post" action="{{ url_for('leaderboard_consensus_save') }}">
+          <input
+            type="text"
+            name="consensus_name"
+            placeholder="Save current consensus as..."
+            {% if selected_consensus_spec_names|length < 2 %}disabled{% endif %}
+          >
+          <button class="secondary-button" type="submit" {% if selected_consensus_spec_names|length < 2 %}disabled{% endif %}>
+            Save Consensus
+          </button>
+        </form>
+
+        <details class="leaderboard-saved-consensuses">
+          <summary class="secondary-button">Saved Consensuses</summary>
+          <div class="leaderboard-saved-consensuses-menu">
+            {% if not saved_consensus_groups %}
+            <section class="message compact-message">
+              <strong>No saved consensuses</strong>
+              <p>Save a named grouping to keep it on the saved consensus leaderboard.</p>
+            </section>
+            {% elif leaderboard_result and leaderboard_result.saved_consensuses and leaderboard_result.saved_consensuses.windows %}
+            <div class="leaderboard-window-grid">
+              {% for window in leaderboard_result.saved_consensuses.windows %}
+              <section class="leaderboard-window leaderboard-saved-window">
+                <div class="block-header leaderboard-window-header">
+                  <div>
+                    <p class="eyebrow">{{ window.label }}</p>
+                    <h2>{{ window.label }} saved consensuses.</h2>
+                  </div>
+                  <p class="leaderboard-window-copy">{{ window.rows|length }} saved groupings ranked by ATS win rate.</p>
+                </div>
+
+                <div class="leaderboard-card-grid">
+                  {% for row in window.rows %}
+                  <article class="leaderboard-card leaderboard-saved-card">
+                    <div class="leaderboard-card-header">
+                      <div>
+                        <p class="summary-label">Rank {{ loop.index }}</p>
+                        <h3>{{ row.name }}</h3>
+                        <p class="table-subtext">{{ row.requested_specs|join(', ') }}</p>
+                      </div>
+                      <div class="leaderboard-saved-card-actions">
+                        <div class="leaderboard-card-badge">
+                          {{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }}
+                        </div>
+                        <form method="post" action="{{ url_for('leaderboard_consensus_delete') }}">
+                          <input type="hidden" name="group_id" value="{{ row.group_id }}">
+                          <button class="leaderboard-trash-button" type="submit" aria-label="Delete {{ row.name }}">&#128465;</button>
+                        </form>
+                      </div>
+                    </div>
+
+                    <div class="leaderboard-card-stats">
+                      <div>
+                        <span class="summary-label">Record</span>
+                        <strong>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</strong>
+                      </div>
+                      <div>
+                        <span class="summary-label">Consensus Rows</span>
+                        <strong>{{ row.sample_size }}</strong>
+                      </div>
+                      <div>
+                        <span class="summary-label">Avg Edge</span>
+                        <strong>{{ "%+.2f"|format(row.avg_edge) if row.avg_edge is not none else "n/a" }}</strong>
+                      </div>
+                      <div>
+                        <span class="summary-label">Min |Edge|</span>
+                        <strong>{{ "%.2f"|format(row.min_abs_edge) if row.min_abs_edge is not none else "n/a" }}</strong>
+                      </div>
+                    </div>
+
+                    <div class="leaderboard-card-meta">
+                      <span>Over consensus: {{ row.over_count }}</span>
+                      <span>Under consensus: {{ row.under_count }}</span>
+                      <span>Last game: {{ row.last_game_date or "n/a" }}</span>
+                    </div>
+
+                    {% if row.missing_specs %}
+                    <p class="table-subtext leaderboard-missing-specs">Missing specs: {{ row.missing_specs|join(', ') }}</p>
+                    {% endif %}
+
+                    <div class="leaderboard-threshold-grid">
+                      {% for threshold in row.thresholds %}
+                      <article class="leaderboard-bucket{% if threshold.eligible %} has-data{% endif %}">
+                        <span class="summary-label">{{ threshold.label }}</span>
+                        <strong>{{ threshold.wins }}-{{ threshold.losses }}-{{ threshold.pushes }}</strong>
+                        <p>{{ "%.1f%%"|format(threshold.win_rate * 100) if threshold.win_rate is not none else "n/a" }} · {{ threshold.eligible }} eligible</p>
+                      </article>
+                      {% endfor %}
+                    </div>
+                  </article>
+                  {% endfor %}
+                </div>
+              </section>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </div>
+        </details>
+      </div>
+
+      {% if not trained_specs %}
+      <section class="message warning compact-message">
+        <strong>No trained specs</strong>
+        <p>Train and save at least two specs before using the custom consensus pane.</p>
+      </section>
+      {% elif selected_consensus_spec_names|length < 2 %}
+      <section class="message compact-message">
+        <strong>Select at least two specs</strong>
+        <p>The consensus pane appears once two or more trained models are selected.</p>
+      </section>
+      {% elif leaderboard_result and leaderboard_result.consensus and leaderboard_result.consensus.windows %}
+      <div class="leaderboard-card-grid leaderboard-consensus-grid">
+        {% for window in leaderboard_result.consensus.windows %}
+        {% set row = window.summary %}
+        <article class="leaderboard-card leaderboard-consensus-card">
+          <div class="leaderboard-card-header">
+            <div>
+              <p class="summary-label">{{ window.label }}</p>
+              <h3>{{ window.label }} consensus</h3>
+              <p class="table-subtext">{{ row.selected_specs|join(', ') }}</p>
+            </div>
+            <div class="leaderboard-card-badge">
+              {{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }}
+            </div>
+          </div>
+
+          <div class="leaderboard-card-stats">
+            <div>
+              <span class="summary-label">Record</span>
+              <strong>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">Consensus Rows</span>
+              <strong>{{ row.sample_size }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">Avg Edge</span>
+              <strong>{{ "%+.2f"|format(row.avg_edge) if row.avg_edge is not none else "n/a" }}</strong>
+            </div>
+            <div>
+              <span class="summary-label">Min |Edge|</span>
+              <strong>{{ "%.2f"|format(row.min_abs_edge) if row.min_abs_edge is not none else "n/a" }}</strong>
+            </div>
+          </div>
+
+          <div class="leaderboard-card-meta">
+            <span>Over consensus: {{ row.over_count }}</span>
+            <span>Under consensus: {{ row.under_count }}</span>
+            <span>Last game: {{ row.last_game_date or "n/a" }}</span>
+          </div>
+          {% if row.missing_specs %}
+          <p class="table-subtext leaderboard-missing-specs">Missing specs: {{ row.missing_specs|join(', ') }}</p>
+          {% endif %}
+
+          <div class="leaderboard-threshold-grid">
+            {% for threshold in row.thresholds %}
+            <article class="leaderboard-bucket{% if threshold.eligible %} has-data{% endif %}">
+              <span class="summary-label">{{ threshold.label }}</span>
+              <strong>{{ threshold.wins }}-{{ threshold.losses }}-{{ threshold.pushes }}</strong>
+              <p>{{ "%.1f%%"|format(threshold.win_rate * 100) if threshold.win_rate is not none else "n/a" }} · {{ threshold.eligible }} eligible</p>
+            </article>
+            {% endfor %}
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <section class="message warning compact-message">
+        <strong>No consensus rows yet</strong>
+        <p>The selected models do not currently share any settled non-push ATS calls on the same saved lines.</p>
+      </section>
       {% endif %}
     </div>
 

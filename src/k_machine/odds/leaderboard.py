@@ -3,10 +3,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import pandas as pd
-
 from k_machine.config import ATS_EDGE_BUCKETS, DEFAULT_MODEL_TYPE, MODEL_CATALOG
 from k_machine.odds.cache import load_line_history, load_selected_lines
-from k_machine.odds.service import compare_prediction_to_line, lookup_actual_strikeouts, normalize_game_day
+from k_machine.odds.service import (
+    compare_prediction_to_line,
+    lookup_actual_strikeouts,
+    normalize_game_day,
+    normalize_pitcher_key,
+    normalize_team_code,
+)
 from k_machine.predict.service import predict_matchup
 
 
@@ -16,10 +21,22 @@ WINDOW_DEFINITIONS = [
     {"key": "last_7_days", "label": "Last 7 Days", "days": 7},
     {"key": "last_1_day", "label": "Last 1 Day", "days": 1},
 ]
+CONSENSUS_EDGE_THRESHOLDS = [0.1, 0.5, 1.0, 2.0, 4.0]
 
 
 def _generated_at() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _matchup_id(game_date: pd.Timestamp | str, pitcher: str, opponent_team: str, home_start: bool) -> str:
+    return "|".join(
+        [
+            normalize_game_day(pd.to_datetime(game_date)).strftime("%Y-%m-%d"),
+            normalize_pitcher_key(pitcher),
+            normalize_team_code(opponent_team),
+            str(int(bool(home_start))),
+        ]
+    )
 
 
 def _bucket_labels() -> list[str]:
@@ -98,6 +115,62 @@ def _empty_bucket_payload() -> dict[str, dict[str, float | int | None]]:
             "win_rate": None,
         }
         for label in _bucket_labels()
+    }
+
+
+def _archive_rows_by_spec_matchup(archive_rows: list[dict]) -> dict[tuple[str, str], dict]:
+    latest_rows: dict[tuple[str, str], dict] = {}
+    for row in archive_rows:
+        spec_name = str(row.get("spec_name") or "").strip()
+        if not spec_name:
+            continue
+        lineup = row.get("lineup") or {}
+        lineup_status = str(lineup.get("status") or "").strip().lower()
+        if lineup_status not in {"projected", "confirmed"}:
+            continue
+        matchup_id = _matchup_id(
+            row.get("game_date", ""),
+            str(row.get("pitcher", "")),
+            str(row.get("opponent_team", "")),
+            bool(row.get("home_start")),
+        )
+        row_key = (matchup_id, spec_name)
+        existing = latest_rows.get(row_key)
+        if existing is None or str(row.get("requested_at", "")) >= str(existing.get("requested_at", "")):
+            latest_rows[row_key] = row
+    return latest_rows
+
+
+def _line_summary_from_archive_row(row: dict, fallback_line: dict) -> dict:
+    if row.get("line") is not None:
+        return {
+            "line": float(row["line"]),
+            "bookmaker_count": row.get("bookmaker_count"),
+            "line_min": row.get("line_min"),
+            "line_max": row.get("line_max"),
+            "source": row.get("line_source") or row.get("source"),
+            "retrieved_at": row.get("line_retrieved_at") or row.get("retrieved_at"),
+        }
+    return fallback_line
+
+
+def _record_from_prediction(
+    *,
+    matchup_id: str,
+    game_date: pd.Timestamp,
+    pitcher: str,
+    opponent_team: str,
+    comparison: dict,
+) -> dict:
+    return {
+        "matchup_id": matchup_id,
+        "game_date": game_date,
+        "pitcher": pitcher,
+        "opponent_team": opponent_team,
+        "predicted_side": comparison["predicted_side"],
+        "predicted_edge": float(comparison["predicted_edge"]),
+        "ats_outcome": comparison["ats_outcome"],
+        "edge_bucket": classify_edge_bucket(float(comparison["predicted_edge"])),
     }
 
 
@@ -221,11 +294,208 @@ def _summarize_book_records(records: list[dict]) -> list[dict]:
     )
 
 
+def _consensus_spec_names(spec_names: list[str], selected_spec_names: list[str] | None) -> list[str]:
+    if not selected_spec_names:
+        return []
+    available = set(spec_names)
+    ordered: list[str] = []
+    for spec_name in selected_spec_names:
+        normalized = str(spec_name)
+        if normalized in available and normalized not in ordered:
+            ordered.append(normalized)
+    return ordered
+
+
+def _summarize_consensus_records(
+    records: list[dict],
+    *,
+    selected_spec_names: list[str],
+    requested_spec_names: list[str] | None = None,
+    name: str | None = None,
+    group_id: str | None = None,
+) -> dict:
+    requested_specs = requested_spec_names or selected_spec_names
+    missing_specs = [spec_name for spec_name in requested_specs if spec_name not in selected_spec_names]
+    wins = sum(1 for record in records if record["ats_outcome"] == "win")
+    losses = sum(1 for record in records if record["ats_outcome"] == "loss")
+    pushes = sum(1 for record in records if record["ats_outcome"] == "push")
+    graded = wins + losses
+    over_count = sum(1 for record in records if record["predicted_side"] == "over")
+    under_count = sum(1 for record in records if record["predicted_side"] == "under")
+    avg_edge = float(sum(record["consensus_edge"] for record in records) / len(records)) if records else None
+    avg_abs_edge = float(sum(record["consensus_abs_edge"] for record in records) / len(records)) if records else None
+    min_abs_edge = float(min((record["min_abs_edge"] for record in records), default=0.0)) if records else None
+    last_game_date = max((record["game_date"] for record in records), default=None)
+    thresholds: list[dict[str, float | int | None | str]] = []
+    for threshold in CONSENSUS_EDGE_THRESHOLDS:
+        eligible = [record for record in records if float(record["min_abs_edge"]) >= float(threshold)]
+        threshold_wins = sum(1 for record in eligible if record["ats_outcome"] == "win")
+        threshold_losses = sum(1 for record in eligible if record["ats_outcome"] == "loss")
+        threshold_pushes = sum(1 for record in eligible if record["ats_outcome"] == "push")
+        threshold_graded = threshold_wins + threshold_losses
+        thresholds.append(
+            {
+                "label": f"{threshold:g}+",
+                "threshold": float(threshold),
+                "eligible": len(eligible),
+                "wins": threshold_wins,
+                "losses": threshold_losses,
+                "pushes": threshold_pushes,
+                "win_rate": float(threshold_wins / threshold_graded) if threshold_graded else None,
+            }
+        )
+    return {
+        "group_id": group_id,
+        "name": name,
+        "requested_specs": requested_specs,
+        "selected_specs": selected_spec_names,
+        "missing_specs": missing_specs,
+        "requested_count": len(requested_specs),
+        "selected_count": len(selected_spec_names),
+        "sample_size": len(records),
+        "graded": graded,
+        "wins": wins,
+        "losses": losses,
+        "pushes": pushes,
+        "win_rate": float(wins / graded) if graded else None,
+        "avg_edge": avg_edge,
+        "avg_abs_edge": avg_abs_edge,
+        "min_abs_edge": min_abs_edge,
+        "thresholds": thresholds,
+        "over_count": over_count,
+        "under_count": under_count,
+        "last_game_date": (pd.to_datetime(last_game_date).strftime("%Y-%m-%d") if last_game_date is not None else None),
+    }
+
+
+def _build_consensus_overlap_records(
+    *,
+    spec_records: dict[str, list[dict]],
+    selected_spec_names: list[str],
+) -> list[dict]:
+    if len(selected_spec_names) < 2:
+        return []
+    overlap_records: list[dict] = []
+    grouped_by_matchup: dict[str, dict[str, dict]] = {}
+    for spec_name in selected_spec_names:
+        for record in spec_records.get(spec_name, []):
+            grouped_by_matchup.setdefault(str(record["matchup_id"]), {})[spec_name] = record
+
+    for matchup_id, per_spec_records in grouped_by_matchup.items():
+        if len(per_spec_records) != len(selected_spec_names):
+            continue
+        records = [per_spec_records[spec_name] for spec_name in selected_spec_names]
+        predicted_sides = {str(record["predicted_side"]) for record in records}
+        if len(predicted_sides) != 1:
+            continue
+        predicted_side = predicted_sides.pop()
+        if predicted_side not in {"over", "under"}:
+            continue
+        overlap_records.append(
+            {
+                "matchup_id": matchup_id,
+                "game_date": records[0]["game_date"],
+                "predicted_side": predicted_side,
+                "ats_outcome": records[0]["ats_outcome"],
+                "consensus_edge": float(sum(float(record["predicted_edge"]) for record in records) / len(records)),
+                "consensus_abs_edge": float(sum(abs(float(record["predicted_edge"])) for record in records) / len(records)),
+                "min_abs_edge": float(min(abs(float(record["predicted_edge"])) for record in records)),
+            }
+        )
+    return overlap_records
+
+
+def _build_consensus_windows(
+    *,
+    spec_records: dict[str, list[dict]],
+    selected_spec_names: list[str],
+    as_of_date: pd.Timestamp,
+    requested_spec_names: list[str] | None = None,
+    name: str | None = None,
+    group_id: str | None = None,
+) -> list[dict]:
+    overlap_records = _build_consensus_overlap_records(
+        spec_records=spec_records,
+        selected_spec_names=selected_spec_names,
+    )
+    windows: list[dict] = []
+    for window in WINDOW_DEFINITIONS:
+        filtered_records = [
+            record
+            for record in overlap_records
+            if _within_window(record["game_date"], as_of_date=as_of_date, days=window["days"])
+        ]
+        windows.append(
+            {
+                "key": str(window["key"]),
+                "label": str(window["label"]),
+                "summary": _summarize_consensus_records(
+                    filtered_records,
+                    selected_spec_names=selected_spec_names,
+                    requested_spec_names=requested_spec_names,
+                    name=name,
+                    group_id=group_id,
+                ),
+            }
+        )
+    return windows
+
+
+def _build_saved_consensus_windows(
+    *,
+    spec_records: dict[str, list[dict]],
+    spec_names: list[str],
+    saved_groups: list[dict],
+    as_of_date: pd.Timestamp,
+) -> list[dict]:
+    if not saved_groups:
+        return []
+    grouped_rows: dict[str, list[dict]] = {str(window["key"]): [] for window in WINDOW_DEFINITIONS}
+    for group in saved_groups:
+        requested_spec_names = [str(spec_name) for spec_name in group.get("spec_names", [])]
+        selected_spec_names = _consensus_spec_names(spec_names, requested_spec_names)
+        windows = _build_consensus_windows(
+            spec_records=spec_records,
+            selected_spec_names=selected_spec_names,
+            requested_spec_names=requested_spec_names,
+            as_of_date=as_of_date,
+            name=str(group.get("name") or ""),
+            group_id=str(group.get("id") or ""),
+        )
+        for window in windows:
+            grouped_rows[str(window["key"])].append(window["summary"])
+
+    rows_by_window: list[dict] = []
+    for window in WINDOW_DEFINITIONS:
+        key = str(window["key"])
+        rows = sorted(
+            grouped_rows[key],
+            key=lambda row: (
+                row["win_rate"] is None,
+                -(row["win_rate"] or 0.0),
+                -int(row["graded"]),
+                -int(row["sample_size"]),
+                str(row["name"] or ""),
+            ),
+        )
+        rows_by_window.append(
+            {
+                "key": key,
+                "label": str(window["label"]),
+                "rows": rows,
+            }
+        )
+    return rows_by_window
+
+
 def build_ats_leaderboard(
     *,
     starts: pd.DataFrame,
     model_bundles: dict[str, tuple[object, dict]],
     spec_names: list[str],
+    consensus_spec_names: list[str] | None = None,
+    saved_consensus_groups: list[dict] | None = None,
+    archive_rows: list[dict] | None = None,
 ) -> dict:
     selected_lines = load_selected_lines()
     line_history = load_line_history()
@@ -239,9 +509,18 @@ def build_ats_leaderboard(
             "generated_at": _generated_at(),
             "line_database": line_database,
             "bucket_labels": _bucket_labels(),
+            "consensus": {
+                "selected_specs": [],
+                "windows": [],
+            },
+            "saved_consensuses": {
+                "windows": [],
+            },
             "windows": [],
         }
     today = pd.Timestamp.today().normalize()
+    selected_consensus_specs = _consensus_spec_names(spec_names, consensus_spec_names)
+    archived_predictions = _archive_rows_by_spec_matchup(archive_rows or [])
 
     spec_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
     spec_book_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
@@ -250,72 +529,94 @@ def build_ats_leaderboard(
         game_date = row["game_date"]
         line = row["line"]
         actual_strikeouts = row["actual_strikeouts"]
+        matchup_id = _matchup_id(
+            game_date,
+            str(line["pitcher"]),
+            str(line["opponent_team"]),
+            bool(line["home_start"]),
+        )
         for spec_name in spec_names:
-            model_bundle = model_bundles.get(spec_name)
-            if model_bundle is None:
-                prediction_errors[spec_name] += 1
-                continue
-            model, metadata = model_bundle
-            try:
-                prediction = predict_matchup(
-                    starts=starts,
-                    model=model,
-                    metadata=metadata,
-                    pitcher=str(line["pitcher"]),
-                    opponent_team=str(line["opponent_team"]),
-                    cutoff_date=game_date,
-                    home_start=1 if bool(line["home_start"]) else 0,
-                    matchup_date=game_date,
-                )
+            archived_row = archived_predictions.get((matchup_id, spec_name))
+            predicted_strikeouts: float | None = None
+            metadata = {}
+            if archived_row is not None and archived_row.get("predicted_strikeouts") is not None:
+                predicted_strikeouts = float(archived_row["predicted_strikeouts"])
+                line_summary = _line_summary_from_archive_row(archived_row, line)
                 comparison = compare_prediction_to_line(
-                    predicted_strikeouts=float(prediction["predicted_strikeouts"]),
-                    line_summary=line,
+                    predicted_strikeouts=predicted_strikeouts,
+                    line_summary=line_summary,
                     actual_strikeouts=float(actual_strikeouts),
                 )
-                if comparison is None:
+                model_bundle = model_bundles.get(spec_name)
+                if model_bundle is not None:
+                    metadata = model_bundle[1]
+            else:
+                model_bundle = model_bundles.get(spec_name)
+                if model_bundle is None:
                     prediction_errors[spec_name] += 1
                     continue
-                spec_records[spec_name].append(
-                    {
-                        "game_date": game_date,
-                        "pitcher": str(line["pitcher"]),
-                        "opponent_team": str(line["opponent_team"]),
-                        "predicted_edge": float(comparison["predicted_edge"]),
-                        "ats_outcome": comparison["ats_outcome"],
-                        "edge_bucket": classify_edge_bucket(float(comparison["predicted_edge"])),
-                    }
-                )
-                for bookmaker in line.get("bookmakers", []):
-                    bookmaker_line = bookmaker.get("line")
-                    if bookmaker_line is None:
-                        continue
-                    bookmaker_summary = {
-                        "line": float(bookmaker_line),
-                        "bookmaker_count": 1,
-                        "line_min": float(bookmaker_line),
-                        "line_max": float(bookmaker_line),
-                        "bookmakers": [dict(bookmaker)],
-                        "source": line.get("source"),
-                        "retrieved_at": line.get("retrieved_at"),
-                    }
-                    bookmaker_comparison = compare_prediction_to_line(
-                        predicted_strikeouts=float(prediction["predicted_strikeouts"]),
-                        line_summary=bookmaker_summary,
+                model, metadata = model_bundle
+                try:
+                    prediction = predict_matchup(
+                        starts=starts,
+                        model=model,
+                        metadata=metadata,
+                        pitcher=str(line["pitcher"]),
+                        opponent_team=str(line["opponent_team"]),
+                        cutoff_date=game_date,
+                        home_start=1 if bool(line["home_start"]) else 0,
+                        matchup_date=game_date,
+                    )
+                    predicted_strikeouts = float(prediction["predicted_strikeouts"])
+                    comparison = compare_prediction_to_line(
+                        predicted_strikeouts=predicted_strikeouts,
+                        line_summary=line,
                         actual_strikeouts=float(actual_strikeouts),
                     )
-                    if bookmaker_comparison is None:
-                        continue
-                    spec_book_records[spec_name].append(
-                        {
-                            "game_date": game_date,
-                            "bookmaker_key": bookmaker.get("key"),
-                            "bookmaker_title": bookmaker.get("title"),
-                            "predicted_edge": float(bookmaker_comparison["predicted_edge"]),
-                            "ats_outcome": bookmaker_comparison["ats_outcome"],
-                        }
-                    )
-            except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001
+                    prediction_errors[spec_name] += 1
+                    continue
+            if comparison is None or predicted_strikeouts is None:
                 prediction_errors[spec_name] += 1
+                continue
+            spec_records[spec_name].append(
+                _record_from_prediction(
+                    matchup_id=matchup_id,
+                    game_date=game_date,
+                    pitcher=str(line["pitcher"]),
+                    opponent_team=str(line["opponent_team"]),
+                    comparison=comparison,
+                )
+            )
+            for bookmaker in line.get("bookmakers", []):
+                bookmaker_line = bookmaker.get("line")
+                if bookmaker_line is None:
+                    continue
+                bookmaker_summary = {
+                    "line": float(bookmaker_line),
+                    "bookmaker_count": 1,
+                    "line_min": float(bookmaker_line),
+                    "line_max": float(bookmaker_line),
+                    "bookmakers": [dict(bookmaker)],
+                    "source": line.get("source"),
+                    "retrieved_at": line.get("retrieved_at"),
+                }
+                bookmaker_comparison = compare_prediction_to_line(
+                    predicted_strikeouts=predicted_strikeouts,
+                    line_summary=bookmaker_summary,
+                    actual_strikeouts=float(actual_strikeouts),
+                )
+                if bookmaker_comparison is None:
+                    continue
+                spec_book_records[spec_name].append(
+                    {
+                        "game_date": game_date,
+                        "bookmaker_key": bookmaker.get("key"),
+                        "bookmaker_title": bookmaker.get("title"),
+                        "predicted_edge": float(bookmaker_comparison["predicted_edge"]),
+                        "ats_outcome": bookmaker_comparison["ats_outcome"],
+                    }
+                )
 
     windows: list[dict] = []
     for window in WINDOW_DEFINITIONS:
@@ -363,5 +664,22 @@ def build_ats_leaderboard(
         "generated_at": _generated_at(),
         "line_database": line_database,
         "bucket_labels": _bucket_labels(),
+        "consensus": {
+            "selected_specs": selected_consensus_specs,
+            "windows": _build_consensus_windows(
+                spec_records=spec_records,
+                selected_spec_names=selected_consensus_specs,
+                as_of_date=today,
+                requested_spec_names=consensus_spec_names or selected_consensus_specs,
+            ),
+        },
+        "saved_consensuses": {
+            "windows": _build_saved_consensus_windows(
+                spec_records=spec_records,
+                spec_names=spec_names,
+                saved_groups=saved_consensus_groups or [],
+                as_of_date=today,
+            ),
+        },
         "windows": windows,
     }

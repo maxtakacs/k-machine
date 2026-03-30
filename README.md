@@ -50,6 +50,7 @@ It currently supports:
 ### Data and corpus pipeline
 
 - Monthly Statcast pulls are cached under `data/raw/statcast_monthly/`.
+- Current-month Statcast cache lookups now accept rolling partial-month files such as `statcast_2026-03-01_2026-03-30.parquet`, so projected and historical lineup lookups keep working before the calendar month closes.
 - The training corpus currently starts at `2023-01-01`.
 - Training is filtered to regular-season games only.
 - The current saved corpus metadata is in [outputs/corpus_metadata.json](/Users/maxxe/VSCode/Projects/k-machine/outputs/corpus_metadata.json).
@@ -225,8 +226,13 @@ The local Flask app currently includes:
 - optional betting-line comparison on single-matchup and slate predictions
 - a dedicated ATS leaderboard page for saved specs with a responsive card layout
 - per-model leaderboard card expansions showing ATS performance against each stored bookmaker quote directly
+  - a custom consensus pane that updates immediately when saved-spec selections change and shows ATS results only for matchups where every selected model agreed on the same non-push side of the saved line
+  - named saved consensus groupings with a saved-consensuses menu that ranks every grouping in leaderboard-style windows and supports one-click deletion
+  - saved consensus cards now include threshold records for shared edges of `0.1+`, `0.5+`, `1+`, `2+`, and `4+`
+  - leaderboard consensus selections now persist in session-backed page state instead of appearing in the URL as query parameters
   - leaderboard navigation now grades only already-trained spec artifacts instead of trying to retrain every saved spec during page load
-  - leaderboard loads now resync the local runtime snapshot before grading so newly collected results can settle without restarting the app
+  - leaderboard loads now prefer settled archive predictions for grading only when that archived prediction used a projected or confirmed lineup, and otherwise recompute the matchup for the current spec
+  - leaderboard page opens now use the current in-memory runtime snapshot instead of forcing a full runtime refresh on every visit
   - the leaderboard line-database panel now includes a `Sync Unsettled Results` action that reruns settlement checks for every pending saved matchup and reports how many new results were found
   - leaderboard sync now forces a fresh corpus rebuild when needed, so March 26, 2026-style “yesterday is final but still unsettled” gaps do not stay stuck behind stale current-month Statcast cache metadata
   - ATS settlement resolves pitcher-name format differences between saved line feeds and starter-table rows, including API-style `Last, First` storage
@@ -320,11 +326,12 @@ The betting-line workflow currently supports:
 - local line caching in `data/odds/pitcher_strikeout_lines.json`
 - permanent raw quote history in `data/odds/pitcher_strikeout_line_history.json`
 - permanent matchup-level selected lines in `data/odds/selected_strikeout_lines.json`
+- saved named consensus model groups in `data/odds/saved_consensus_groups.json`
 - one-time matchup selection, so once a pitcher-game line is saved locally it is not re-requested from the provider
 - cache-first line reuse so the app does not re-request unsaved lines unnecessarily
 - historical line import through `scripts/import_historical_lines.py`
 - paid historical backfill wiring for The Odds API through `scripts/pull_strikeout_lines.py`
-- ATS-style grading against the saved selected-line store
+- ATS-style grading against the saved selected-line store, with wins credited only when the prediction and the actual result finish strictly on the same side of the betting line
 - Poisson-based over/under probabilities for common strikeout lines and saved matchup lines
 - fair over/under American odds and expected-value calculations against saved bookmaker prices
 - calibration summaries with Brier score, log loss, over-rate buckets, and positive-EV recommendation tracking in archive/backtest summaries

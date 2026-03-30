@@ -173,6 +173,35 @@ class OddsServiceNormalizationTests(unittest.TestCase):
         self.assertEqual(comparison["predicted_side"], "under")
         self.assertEqual(comparison["clear_line_probability"], comparison["under_probability"])
 
+    def test_compare_prediction_to_line_only_grades_win_when_prediction_and_actual_are_on_same_side(self) -> None:
+        comparison = compare_prediction_to_line(
+            predicted_strikeouts=7.2,
+            line_summary={"line": 6.5, "bookmaker_count": 1, "line_min": 6.5, "line_max": 6.5},
+            actual_strikeouts=8.0,
+        )
+
+        self.assertEqual(comparison["ats_outcome"], "win")
+
+    def test_compare_prediction_to_line_grades_loss_when_prediction_and_actual_cross_opposite_sides(self) -> None:
+        comparison = compare_prediction_to_line(
+            predicted_strikeouts=7.2,
+            line_summary={"line": 6.5, "bookmaker_count": 1, "line_min": 6.5, "line_max": 6.5},
+            actual_strikeouts=5.0,
+        )
+
+        self.assertEqual(comparison["ats_outcome"], "loss")
+
+    def test_compare_prediction_to_line_does_not_count_exact_line_prediction_as_win(self) -> None:
+        comparison = compare_prediction_to_line(
+            predicted_strikeouts=6.5,
+            line_summary={"line": 6.5, "bookmaker_count": 1, "line_min": 6.5, "line_max": 6.5},
+            actual_strikeouts=8.0,
+        )
+
+        self.assertEqual(comparison["predicted_side"], "push")
+        self.assertEqual(comparison["actual_side"], "over")
+        self.assertEqual(comparison["ats_outcome"], "push")
+
     def test_odds_get_with_retry_retries_on_429_then_succeeds(self) -> None:
         rate_limited_response = Mock()
         rate_limited_response.status_code = 429

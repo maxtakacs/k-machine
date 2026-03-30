@@ -266,14 +266,16 @@ def compare_prediction_to_line(
         return None
 
     line_value = float(line_summary["line"])
+    predicted_delta = float(predicted_strikeouts) - line_value
     predicted_side = determine_line_side(predicted_strikeouts, line_value)
+    actual_delta = (float(actual_strikeouts) - line_value) if actual_strikeouts is not None else None
     actual_side = determine_line_side(actual_strikeouts, line_value) if actual_strikeouts is not None else None
     clear_line_probability = None
     ats_outcome = None
-    if actual_side is not None:
-        if predicted_side == "push" or actual_side == "push":
+    if actual_delta is not None:
+        if predicted_delta == 0.0 or actual_delta == 0.0:
             ats_outcome = "push"
-        elif predicted_side == actual_side:
+        elif predicted_delta * actual_delta > 0.0:
             ats_outcome = "win"
         else:
             ats_outcome = "loss"
@@ -291,7 +293,7 @@ def compare_prediction_to_line(
     comparison = {
         "line": line_value,
         "predicted_side": predicted_side,
-        "predicted_edge": float(predicted_strikeouts - line_value),
+        "predicted_edge": predicted_delta,
         "actual_strikeouts": (float(actual_strikeouts) if actual_strikeouts is not None else None),
         "actual_side": actual_side,
         "ats_outcome": ats_outcome,

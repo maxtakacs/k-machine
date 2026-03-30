@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import unittest
 from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 
@@ -87,6 +89,18 @@ def _boxscore_payload(team_code: str, player_rows: list[dict]) -> dict:
 
 
 class LineupServiceTests(unittest.TestCase):
+    def test_resolved_monthly_cache_path_uses_latest_partial_month_file(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            (temp_path / "statcast_2026-03-01_2026-03-29.parquet").write_text("", encoding="ascii")
+            (temp_path / "statcast_2026-03-01_2026-03-30.parquet").write_text("", encoding="ascii")
+            service._resolved_monthly_cache_path.cache_clear()
+            with patch.object(service, "STATCAST_MONTHLY_DIR", temp_path):
+                resolved = service._resolved_monthly_cache_path("2026-03-01", "2026-03-31")
+
+            self.assertEqual(resolved.name, "statcast_2026-03-01_2026-03-30.parquet")
+            service._resolved_monthly_cache_path.cache_clear()
+
     def test_projected_lineup_uses_most_recent_same_hand_game_and_similar_position_replacement(self) -> None:
         starts = _starts_frame()
         previous_game_hitters = [

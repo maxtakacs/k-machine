@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
-from flask import Flask, Response, redirect, render_template, request, url_for
+from flask import Flask, Response, redirect, render_template, request, session, url_for
 
 from k_machine.analysis.feature_impact import (
     DEFAULT_FEATURE_IMPACT_CSV_PATH,
@@ -45,6 +46,11 @@ from k_machine.dates import human_date
 from k_machine.features.baseline import resolve_pitcher_name
 from k_machine.lineups.service import build_matchup_lineup_context
 from k_machine.models.training import save_trained_model, train_feature_model
+from k_machine.odds.consensus_groups import (
+    delete_consensus_group,
+    load_saved_consensus_groups,
+    save_consensus_group,
+)
 from k_machine.odds.leaderboard import build_ats_leaderboard, summarize_ats_line_database
 from k_machine.odds.service import (
     build_matchup_line_context,
@@ -180,6 +186,7 @@ def create_app() -> Flask:
         template_folder=str(TEMPLATE_DIR),
         static_folder=str(STATIC_DIR),
     )
+    app.config["SECRET_KEY"] = os.environ.get("K_MACHINE_UI_SECRET_KEY", "k-machine-local-secret")
     app_state = load_app_state()
     app.add_template_filter(human_date, "human_date")
 
@@ -405,6 +412,34 @@ def create_app() -> Flask:
         today = pd.Timestamp.today().normalize()
         return bool(compare_to_line and normalized_game_date >= today and not effective_odds_api_key_present())
 
+    def get_selected_consensus_spec_names() -> list[str]:
+        stored = session.get("leaderboard_consensus_spec_names", [])
+        return [str(spec_name).strip() for spec_name in stored if str(spec_name).strip()]
+
+    def set_selected_consensus_spec_names(spec_names: list[str]) -> None:
+        session["leaderboard_consensus_spec_names"] = [str(spec_name).strip() for spec_name in spec_names if str(spec_name).strip()]
+
+    def consume_leaderboard_flash_messages() -> dict[str, str | None]:
+        stored = session.pop("leaderboard_flash_messages", None)
+        if not isinstance(stored, dict):
+            stored = {}
+        return {
+            "leaderboard_message": str(stored.get("leaderboard_message", "")).strip() or None,
+            "leaderboard_consensus_message": str(stored.get("leaderboard_consensus_message", "")).strip() or None,
+            "leaderboard_consensus_error": str(stored.get("leaderboard_consensus_error", "")).strip() or None,
+        }
+
+    def set_leaderboard_flash_messages(**messages: str | None) -> None:
+        payload = {
+            key: str(value).strip()
+            for key, value in messages.items()
+            if str(value or "").strip()
+        }
+        if payload:
+            session["leaderboard_flash_messages"] = payload
+        else:
+            session.pop("leaderboard_flash_messages", None)
+
     def populate_leaderboard_result(
         context: dict,
         *,
@@ -417,6 +452,11 @@ def create_app() -> Flask:
             context.update(base_context())
         trained_specs = [spec for spec in context["saved_specs"] if bool(spec.get("has_trained_model"))]
         spec_names = [str(spec["name"]) for spec in trained_specs]
+        selected_consensus_spec_names = [
+            spec_name
+            for spec_name in context.get("selected_consensus_spec_names", [])
+            if spec_name in spec_names
+        ]
         model_bundles: dict[str, tuple[object, dict]] = {}
         for spec in trained_specs:
             spec_name = str(spec["name"])
@@ -444,10 +484,17 @@ def create_app() -> Flask:
                 f"{', '.join(skipped_specs)}."
             )
         )
+        archive_rows = settle_prediction_archive_rows(
+            starts=app_state.starts,
+            rows=load_prediction_archive(),
+        )
         leaderboard_result = build_ats_leaderboard(
             starts=app_state.starts,
             model_bundles=model_bundles,
             spec_names=spec_names,
+            consensus_spec_names=selected_consensus_spec_names,
+            saved_consensus_groups=context.get("saved_consensus_groups", []),
+            archive_rows=archive_rows,
         )
         context["leaderboard_result"] = leaderboard_result
         return leaderboard_result
@@ -457,6 +504,7 @@ def create_app() -> Flask:
         active_model_type = normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE))
         active_spec_name = str(active_spec.get("name", "active"))
         saved_specs = current_saved_specs()
+        selected_consensus_spec_names = get_selected_consensus_spec_names()
         selected_spec_names = [active_spec_name]
         archive_rows = load_prediction_archive()
         automation_settings = load_line_pull_automation_settings()
@@ -468,6 +516,7 @@ def create_app() -> Flask:
                 for row in archive_rows
                 if row.get("game_date")
             )
+        leaderboard_flash_messages = consume_leaderboard_flash_messages()
         return {
             "pitchers": app_state.pitchers,
             "teams": app_state.teams,
@@ -475,7 +524,9 @@ def create_app() -> Flask:
             "current_return_to": current_return_to(),
             "source_max_date": app_state.source_max_date.strftime("%Y-%m-%d"),
             "sync_message": app_state.sync_message,
-            "leaderboard_message": request.args.get("leaderboard_message", "").strip() or None,
+            "leaderboard_message": leaderboard_flash_messages["leaderboard_message"],
+            "leaderboard_consensus_message": leaderboard_flash_messages["leaderboard_consensus_message"],
+            "leaderboard_consensus_error": leaderboard_flash_messages["leaderboard_consensus_error"],
             "result": None,
             "results": [],
             "error": None,
@@ -525,6 +576,8 @@ def create_app() -> Flask:
             "model_catalog": MODEL_CATALOG,
             "model_hyperparameter_catalog": MODEL_HYPERPARAMETER_CATALOG,
             "saved_specs": saved_specs,
+            "saved_consensus_groups": load_saved_consensus_groups(),
+            "selected_consensus_spec_names": selected_consensus_spec_names,
             "saved_spec_lookup": saved_spec_lookup(saved_specs),
             "active_spec_name": app_state.active_spec_name,
             "team_colors": TEAM_PRIMARY_COLORS,
@@ -813,11 +866,41 @@ def create_app() -> Flask:
         try:
             populate_leaderboard_result(
                 context,
-                refresh_runtime=not bool(context.get("leaderboard_message")),
+                refresh_runtime=False,
             )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_leaderboard(context)
+
+    @app.post("/leaderboard/consensus/select")
+    def leaderboard_consensus_select() -> str:
+        if request.form.get("clear_consensus") == "1":
+            set_selected_consensus_spec_names([])
+        else:
+            set_selected_consensus_spec_names(
+                [spec_name.strip() for spec_name in request.form.getlist("consensus_spec") if spec_name.strip()]
+            )
+        return redirect(url_for("leaderboard_page"))
+
+    @app.post("/leaderboard/consensus/save")
+    def leaderboard_consensus_save() -> str:
+        selected_consensus_spec_names = get_selected_consensus_spec_names()
+        consensus_name = request.form.get("consensus_name", "").strip()
+        try:
+            group = save_consensus_group(consensus_name, selected_consensus_spec_names)
+            set_leaderboard_flash_messages(leaderboard_consensus_message=f'Saved consensus "{group["name"]}".')
+            return redirect(url_for("leaderboard_page"))
+        except Exception as exc:  # noqa: BLE001
+            set_leaderboard_flash_messages(leaderboard_consensus_error=str(exc))
+            return redirect(url_for("leaderboard_page"))
+
+    @app.post("/leaderboard/consensus/delete")
+    def leaderboard_consensus_delete() -> str:
+        group_id = request.form.get("group_id", "").strip()
+        deleted = delete_consensus_group(group_id)
+        message = "Saved consensus deleted." if deleted else "Saved consensus could not be found."
+        set_leaderboard_flash_messages(leaderboard_consensus_message=message)
+        return redirect(url_for("leaderboard_page"))
 
     @app.post("/leaderboard/sync")
     def leaderboard_sync() -> str:
@@ -852,7 +935,8 @@ def create_app() -> Flask:
                     f"Checked {unsettled_before} unsettled matchup"
                     f"{'' if unsettled_before == 1 else 's'} and did not find any new final results yet."
                 )
-            return redirect(url_for("leaderboard_page", leaderboard_message=context["leaderboard_message"]))
+            set_leaderboard_flash_messages(leaderboard_message=context["leaderboard_message"])
+            return redirect(url_for("leaderboard_page"))
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_leaderboard(context)

@@ -10,7 +10,99 @@ from k_machine.ui.app import AppState, create_app
 
 
 class LeaderboardRuntimeRefreshTests(unittest.TestCase):
-    def test_leaderboard_refreshes_runtime_before_grading(self) -> None:
+    def test_leaderboard_passes_selected_consensus_specs_to_builder_from_session(self) -> None:
+        app_state = AppState(
+            starts=pd.DataFrame(
+                [
+                    {
+                        "player_name": "Fresh Pitcher",
+                        "batting_team": "NYY",
+                        "home_start": True,
+                        "game_date": pd.Timestamp("2026-03-25"),
+                        "strikeouts": 7,
+                    }
+                ]
+            ),
+            active_model=object(),
+            active_metadata={"model_type": "hist_gradient_boosting_poisson"},
+            active_spec_name="active",
+            pitchers=["Fresh Pitcher"],
+            teams=["NYY"],
+            source_max_date=pd.Timestamp("2026-03-25"),
+            feature_catalog={},
+            sync_message="fresh",
+        )
+
+        with (
+            patch("k_machine.ui.app.load_app_state", return_value=app_state),
+            patch(
+                "k_machine.ui.app.load_spec",
+                return_value={
+                    "name": "active",
+                    "model_type": "hist_gradient_boosting_poisson",
+                    "features": [],
+                    "training_window": "all_available",
+                    "model_params": {},
+                    "decay_constant_days": 90.0,
+                    "notes": None,
+                    "rationale": None,
+                    "tags": [],
+                },
+            ),
+            patch(
+                "k_machine.ui.app.list_saved_specs",
+                return_value=[
+                    {"name": "active", "has_trained_model": True, "model_type": "hist_gradient_boosting_poisson"},
+                    {"name": "challenger", "has_trained_model": True, "model_type": "hist_gradient_boosting_poisson"},
+                ],
+            ),
+            patch("k_machine.ui.app.load_prediction_archive", return_value=[]),
+            patch("k_machine.ui.app.load_line_pull_automation_settings", return_value={"enabled": False}),
+            patch("k_machine.ui.app.launch_agent_installed", return_value=False),
+            patch("k_machine.ui.app.load_automation_run_log", return_value=[]),
+            patch("k_machine.ui.app.effective_odds_api_key_present", return_value=False),
+            patch("k_machine.ui.app.odds_api_key", return_value=None),
+            patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
+            patch(
+                "k_machine.ui.app.ensure_runtime_current",
+                return_value=RuntimeSyncResult(
+                    starts=app_state.starts,
+                    models={"active": (app_state.active_model, app_state.active_metadata)},
+                    corpus_updated=False,
+                    model_updates={"active": False},
+                    model_fallbacks={"active": False},
+                    message="fresh",
+                ),
+            ),
+            patch(
+                "k_machine.ui.app.build_ats_leaderboard",
+                return_value={
+                    "generated_at": "now",
+                    "line_database": {},
+                    "bucket_labels": [],
+                    "consensus": {"selected_specs": ["active", "challenger"], "windows": []},
+                    "saved_consensuses": {"windows": []},
+                    "windows": [],
+                },
+            ) as leaderboard_mock,
+            patch("k_machine.ui.app.render_template", return_value="ok"),
+        ):
+            app = create_app()
+            client = app.test_client()
+            select_response = client.post(
+                "/leaderboard/consensus/select",
+                data={"consensus_spec": ["active", "challenger"]},
+            )
+            response = client.get("/leaderboard")
+
+        self.assertEqual(select_response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            leaderboard_mock.call_args.kwargs["consensus_spec_names"],
+            ["active", "challenger"],
+        )
+
+    def test_leaderboard_uses_current_app_state_without_forcing_runtime_refresh(self) -> None:
         stale_starts = pd.DataFrame(
             [
                 {
@@ -83,9 +175,17 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             patch("k_machine.ui.app.odds_api_key", return_value=None),
             patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
             patch("k_machine.ui.app.ensure_runtime_current", return_value=sync_result) as sync_mock,
+            patch("k_machine.ui.app.settle_prediction_archive_rows", return_value=[]),
             patch(
                 "k_machine.ui.app.build_ats_leaderboard",
-                return_value={"generated_at": "now", "line_database": {}, "bucket_labels": [], "windows": []},
+                return_value={
+                    "generated_at": "now",
+                    "line_database": {},
+                    "bucket_labels": [],
+                    "consensus": {"selected_specs": [], "windows": []},
+                    "saved_consensuses": {"windows": []},
+                    "windows": [],
+                },
             ) as leaderboard_mock,
             patch("k_machine.ui.app.render_template", return_value="ok"),
         ):
@@ -93,10 +193,10 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             response = app.test_client().get("/leaderboard")
 
         self.assertEqual(response.status_code, 200)
-        sync_mock.assert_called_once_with(requested_spec_names=["active"])
-        self.assertIs(leaderboard_mock.call_args.kwargs["starts"], fresh_starts)
-        self.assertEqual(app_state.source_max_date, pd.Timestamp("2026-03-25"))
-        self.assertEqual(app_state.sync_message, "fresh")
+        sync_mock.assert_not_called()
+        self.assertIs(leaderboard_mock.call_args.kwargs["starts"], stale_starts)
+        self.assertEqual(app_state.source_max_date, pd.Timestamp("2026-03-24"))
+        self.assertEqual(app_state.sync_message, "stale")
 
     def test_leaderboard_sync_reports_newly_settled_matchups(self) -> None:
         stale_starts = pd.DataFrame(
@@ -191,6 +291,8 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
                         "unsettled_matchups": 1,
                     },
                     "bucket_labels": [],
+                    "consensus": {"selected_specs": [], "windows": []},
+                    "saved_consensuses": {"windows": []},
                     "windows": [],
                 },
             ),
@@ -208,6 +310,87 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             render_mock.call_args.kwargs["leaderboard_message"],
             "Checked 2 unsettled matchups and settled 1. 1 matchup still needs results.",
         )
+
+    def test_leaderboard_consensus_save_redirects_with_message(self) -> None:
+        app_state = AppState(
+            starts=pd.DataFrame(),
+            active_model=object(),
+            active_metadata={"model_type": "hist_gradient_boosting_poisson"},
+            active_spec_name="active",
+            pitchers=[],
+            teams=[],
+            source_max_date=pd.Timestamp("2026-03-25"),
+            feature_catalog={},
+            sync_message="fresh",
+        )
+
+        with (
+            patch("k_machine.ui.app.load_app_state", return_value=app_state),
+            patch("k_machine.ui.app.load_spec", return_value={"name": "active", "model_type": "hist_gradient_boosting_poisson"}),
+            patch("k_machine.ui.app.list_saved_specs", return_value=[]),
+            patch("k_machine.ui.app.load_prediction_archive", return_value=[]),
+            patch("k_machine.ui.app.load_line_pull_automation_settings", return_value={"enabled": False}),
+            patch("k_machine.ui.app.launch_agent_installed", return_value=False),
+            patch("k_machine.ui.app.load_automation_run_log", return_value=[]),
+            patch("k_machine.ui.app.effective_odds_api_key_present", return_value=False),
+            patch("k_machine.ui.app.odds_api_key", return_value=None),
+            patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
+            patch("k_machine.ui.app.load_saved_consensus_groups", return_value=[]),
+            patch(
+                "k_machine.ui.app.save_consensus_group",
+                return_value={"id": "g1", "name": "Favorites", "spec_names": ["active", "challenger"]},
+            ),
+        ):
+            app = create_app()
+            client = app.test_client()
+            with client.session_transaction() as flask_session:
+                flask_session["leaderboard_consensus_spec_names"] = ["active", "challenger"]
+            response = client.post(
+                "/leaderboard/consensus/save",
+                data={"consensus_name": "Favorites"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.location.endswith("/leaderboard"))
+
+    def test_leaderboard_consensus_delete_redirects_with_message(self) -> None:
+        app_state = AppState(
+            starts=pd.DataFrame(),
+            active_model=object(),
+            active_metadata={"model_type": "hist_gradient_boosting_poisson"},
+            active_spec_name="active",
+            pitchers=[],
+            teams=[],
+            source_max_date=pd.Timestamp("2026-03-25"),
+            feature_catalog={},
+            sync_message="fresh",
+        )
+
+        with (
+            patch("k_machine.ui.app.load_app_state", return_value=app_state),
+            patch("k_machine.ui.app.load_spec", return_value={"name": "active", "model_type": "hist_gradient_boosting_poisson"}),
+            patch("k_machine.ui.app.list_saved_specs", return_value=[]),
+            patch("k_machine.ui.app.load_prediction_archive", return_value=[]),
+            patch("k_machine.ui.app.load_line_pull_automation_settings", return_value={"enabled": False}),
+            patch("k_machine.ui.app.launch_agent_installed", return_value=False),
+            patch("k_machine.ui.app.load_automation_run_log", return_value=[]),
+            patch("k_machine.ui.app.effective_odds_api_key_present", return_value=False),
+            patch("k_machine.ui.app.odds_api_key", return_value=None),
+            patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
+            patch("k_machine.ui.app.load_saved_consensus_groups", return_value=[]),
+            patch("k_machine.ui.app.delete_consensus_group", return_value=True),
+        ):
+            app = create_app()
+            client = app.test_client()
+            with client.session_transaction() as flask_session:
+                flask_session["leaderboard_consensus_spec_names"] = ["active", "challenger"]
+            response = client.post(
+                "/leaderboard/consensus/delete",
+                data={"group_id": "g1"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.location.endswith("/leaderboard"))
 
 
 if __name__ == "__main__":

@@ -9,6 +9,179 @@ from k_machine.odds.leaderboard import build_ats_leaderboard, summarize_ats_line
 
 
 class LeaderboardBookBreakdownTests(unittest.TestCase):
+    def test_build_ats_leaderboard_prefers_archived_prediction_over_recompute(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 7.0,
+                "bookmakers": [],
+            }
+        ]
+        archive_rows = [
+            {
+                "requested_at": "2025-09-28T12:00:00Z",
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "spec_name": "active",
+                "predicted_strikeouts": 7.2,
+                "line": 7.0,
+                "line_available": True,
+                "actual_strikeouts": 8.0,
+                "lineup": {"status": "projected"},
+            }
+        ]
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup") as predict_mock,
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={"active": (object(), {"model_type": "hist_gradient_boosting_poisson"})},
+                spec_names=["active"],
+                archive_rows=archive_rows,
+            )
+
+        predict_mock.assert_not_called()
+        all_time_row = result["windows"][0]["rows"][0]
+        self.assertEqual(all_time_row["wins"], 1)
+        self.assertEqual(all_time_row["sample_size"], 1)
+
+    def test_build_ats_leaderboard_only_recomputes_missing_archived_predictions(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 7.0,
+                "bookmakers": [],
+            }
+        ]
+        archive_rows = [
+            {
+                "requested_at": "2025-09-28T12:00:00Z",
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "spec_name": "archived_spec",
+                "predicted_strikeouts": 7.2,
+                "line": 7.0,
+                "line_available": True,
+                "actual_strikeouts": 8.0,
+                "lineup": {"status": "confirmed"},
+            }
+        ]
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch(
+                "k_machine.odds.leaderboard.predict_matchup",
+                return_value={"predicted_strikeouts": 7.4},
+            ) as predict_mock,
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={
+                    "archived_spec": (object(), {"model_type": "hist_gradient_boosting_poisson"}),
+                    "missing_spec": (object(), {"model_type": "hist_gradient_boosting_poisson"}),
+                },
+                spec_names=["archived_spec", "missing_spec"],
+                archive_rows=archive_rows,
+            )
+
+        predict_mock.assert_called_once()
+        rows = {row["spec_name"]: row for row in result["windows"][0]["rows"]}
+        self.assertEqual(rows["archived_spec"]["wins"], 1)
+        self.assertEqual(rows["missing_spec"]["wins"], 1)
+
+    def test_build_ats_leaderboard_recomputes_archived_rows_without_projected_or_confirmed_lineup(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 7.0,
+                "bookmakers": [],
+            }
+        ]
+        archive_rows = [
+            {
+                "requested_at": "2025-09-28T12:00:00Z",
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "spec_name": "active",
+                "predicted_strikeouts": 6.2,
+                "line": 7.0,
+                "line_available": True,
+                "actual_strikeouts": 8.0,
+                "lineup": {"status": "missing"},
+            }
+        ]
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch(
+                "k_machine.odds.leaderboard.predict_matchup",
+                return_value={"predicted_strikeouts": 7.2},
+            ) as predict_mock,
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={"active": (object(), {"model_type": "hist_gradient_boosting_poisson"})},
+                spec_names=["active"],
+                archive_rows=archive_rows,
+            )
+
+        predict_mock.assert_called_once()
+        all_time_row = result["windows"][0]["rows"][0]
+        self.assertEqual(all_time_row["wins"], 1)
+
     def test_summarize_ats_line_database_counts_settled_and_unsettled_matchups(self) -> None:
         starts = pd.DataFrame(
             [
@@ -97,6 +270,195 @@ class LeaderboardBookBreakdownTests(unittest.TestCase):
         self.assertEqual(all_time_row["book_rows"][0]["wins"], 1)
         self.assertEqual(all_time_row["book_rows"][1]["bookmaker_title"], "FanDuel")
         self.assertEqual(all_time_row["book_rows"][1]["losses"], 1)
+
+    def test_build_ats_leaderboard_builds_consensus_windows_for_selected_specs(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                },
+                {
+                    "player_name": "Chris Sale",
+                    "batting_team": "NYM",
+                    "home_start": True,
+                    "game_date": pd.Timestamp("2025-09-29"),
+                    "strikeouts": 4,
+                },
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 6.5,
+                "bookmakers": [],
+            },
+            {
+                "game_date": "2025-09-29",
+                "pitcher": "Chris Sale",
+                "opponent_team": "NYM",
+                "home_start": True,
+                "line": 5.5,
+                "bookmakers": [],
+            },
+        ]
+
+        def fake_predict_matchup(*, pitcher: str, model: object, **_: object) -> dict[str, float]:
+            predictions = {
+                ("spec_a", "Max Fried"): 7.4,
+                ("spec_b", "Max Fried"): 6.9,
+                ("spec_a", "Chris Sale"): 4.2,
+                ("spec_b", "Chris Sale"): 4.8,
+            }
+            return {"predicted_strikeouts": predictions[(str(model), pitcher)]}
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup", side_effect=fake_predict_matchup),
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={
+                    "spec_a": ("spec_a", {"model_type": "hist_gradient_boosting_poisson"}),
+                    "spec_b": ("spec_b", {"model_type": "hist_gradient_boosting_poisson"}),
+                },
+                spec_names=["spec_a", "spec_b"],
+                consensus_spec_names=["spec_a", "spec_b"],
+            )
+
+        summary = result["consensus"]["windows"][0]["summary"]
+        self.assertEqual(result["consensus"]["selected_specs"], ["spec_a", "spec_b"])
+        self.assertEqual(summary["sample_size"], 2)
+        self.assertEqual(summary["wins"], 2)
+        self.assertEqual(summary["losses"], 0)
+        self.assertEqual(summary["over_count"], 1)
+        self.assertEqual(summary["under_count"], 1)
+        self.assertEqual(summary["thresholds"][0]["label"], "0.1+")
+        self.assertEqual(summary["thresholds"][2]["label"], "1+")
+        self.assertEqual(summary["thresholds"][2]["eligible"], 0)
+
+    def test_build_ats_leaderboard_excludes_disagreement_from_consensus_windows(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 6.5,
+                "bookmakers": [],
+            }
+        ]
+
+        def fake_predict_matchup(*, model: object, **_: object) -> dict[str, float]:
+            return {"predicted_strikeouts": 7.2 if str(model) == "spec_a" else 5.9}
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup", side_effect=fake_predict_matchup),
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={
+                    "spec_a": ("spec_a", {"model_type": "hist_gradient_boosting_poisson"}),
+                    "spec_b": ("spec_b", {"model_type": "hist_gradient_boosting_poisson"}),
+                },
+                spec_names=["spec_a", "spec_b"],
+                consensus_spec_names=["spec_a", "spec_b"],
+            )
+
+        summary = result["consensus"]["windows"][0]["summary"]
+        self.assertEqual(summary["sample_size"], 0)
+        self.assertEqual(summary["win_rate"], None)
+
+    def test_build_ats_leaderboard_includes_saved_consensus_group_rows(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                },
+                {
+                    "player_name": "Chris Sale",
+                    "batting_team": "NYM",
+                    "home_start": True,
+                    "game_date": pd.Timestamp("2025-09-29"),
+                    "strikeouts": 4,
+                },
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 6.5,
+                "bookmakers": [],
+            },
+            {
+                "game_date": "2025-09-29",
+                "pitcher": "Chris Sale",
+                "opponent_team": "NYM",
+                "home_start": True,
+                "line": 5.5,
+                "bookmakers": [],
+            },
+        ]
+
+        def fake_predict_matchup(*, pitcher: str, model: object, **_: object) -> dict[str, float]:
+            predictions = {
+                ("spec_a", "Max Fried"): 7.4,
+                ("spec_b", "Max Fried"): 6.9,
+                ("spec_a", "Chris Sale"): 4.2,
+                ("spec_b", "Chris Sale"): 4.8,
+            }
+            return {"predicted_strikeouts": predictions[(str(model), pitcher)]}
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup", side_effect=fake_predict_matchup),
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={
+                    "spec_a": ("spec_a", {"model_type": "hist_gradient_boosting_poisson"}),
+                    "spec_b": ("spec_b", {"model_type": "hist_gradient_boosting_poisson"}),
+                },
+                spec_names=["spec_a", "spec_b"],
+                saved_consensus_groups=[
+                    {"id": "group_1", "name": "Two Model Overlap", "spec_names": ["spec_a", "spec_b"]}
+                ],
+            )
+
+        saved_row = result["saved_consensuses"]["windows"][0]["rows"][0]
+        self.assertEqual(saved_row["group_id"], "group_1")
+        self.assertEqual(saved_row["name"], "Two Model Overlap")
+        self.assertEqual(saved_row["wins"], 2)
+        self.assertEqual(saved_row["sample_size"], 2)
+        self.assertEqual(saved_row["thresholds"][1]["label"], "0.5+")
 
 
 if __name__ == "__main__":

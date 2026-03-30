@@ -633,6 +633,9 @@ button {
 .global-api-form button,
 .feature-impact-refresh-form button,
 .leaderboard-sync-form button,
+.leaderboard-consensus-save-form input,
+.leaderboard-consensus-save-form button,
+.leaderboard-consensus-form button,
 .tuner-actions button,
 .spec-action-form button,
 .spec-action-form input[type="text"],
@@ -652,6 +655,7 @@ button {
 .load-form input,
 .load-form select,
 .global-api-form input,
+.leaderboard-consensus-save-form input,
 .spec-action-form input[type="text"] {
   width: 100%;
   padding: 14px 16px;
@@ -685,6 +689,7 @@ button {
 .load-form input:focus,
 .load-form select:focus,
 .global-api-form input:focus,
+.leaderboard-consensus-save-form input:focus,
 .spec-action-form input[type="text"]:focus {
   outline: none;
   border-color: rgba(216, 226, 236, 0.34);
@@ -699,6 +704,8 @@ button {
 .global-api-form button,
 .feature-impact-refresh-form button,
 .leaderboard-sync-form button,
+.leaderboard-consensus-save-form button,
+.leaderboard-consensus-form button,
 .tuner-actions button,
 .load-form button,
 .spec-action-form button,
@@ -727,6 +734,8 @@ button {
 .global-api-form button:hover,
 .feature-impact-refresh-form button:hover,
 .leaderboard-sync-form button:hover,
+.leaderboard-consensus-save-form button:hover,
+.leaderboard-consensus-form button:hover,
 .tuner-actions button:hover,
 .load-form button:hover,
 .spec-action-form button:hover,
@@ -737,6 +746,8 @@ button {
 .global-api-form button:focus-visible,
 .feature-impact-refresh-form button:focus-visible,
 .leaderboard-sync-form button:focus-visible,
+.leaderboard-consensus-save-form button:focus-visible,
+.leaderboard-consensus-form button:focus-visible,
 .tuner-actions button:focus-visible,
 .load-form button:focus-visible,
 .spec-action-form button:focus-visible,
@@ -1577,8 +1588,152 @@ button {
   margin-top: 14px;
 }
 
+.leaderboard-threshold-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
 .leaderboard-book-breakdown {
   margin-top: 16px;
+}
+
+.leaderboard-consensus-form {
+  display: grid;
+  gap: 16px;
+}
+
+.leaderboard-consensus-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.leaderboard-consensus-save-form {
+  display: flex;
+  flex: 1 1 440px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.leaderboard-consensus-save-form input {
+  flex: 1 1 260px;
+}
+
+.leaderboard-consensus-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.leaderboard-consensus-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.leaderboard-consensus-option input {
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: #dfe7f0;
+}
+
+.leaderboard-consensus-option span {
+  display: grid;
+  gap: 4px;
+}
+
+.leaderboard-consensus-option small {
+  color: var(--ink-soft);
+}
+
+.leaderboard-consensus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.secondary-button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 13px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius);
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+
+.leaderboard-consensus-grid {
+  margin-top: 18px;
+}
+
+.leaderboard-saved-consensuses {
+  flex: 0 0 auto;
+}
+
+.leaderboard-saved-consensuses > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.leaderboard-saved-consensuses > summary::-webkit-details-marker {
+  display: none;
+}
+
+.leaderboard-saved-consensuses-menu {
+  margin-top: 12px;
+  min-width: min(980px, calc(100vw - 96px));
+}
+
+.leaderboard-saved-window {
+  padding: 18px;
+}
+
+.leaderboard-saved-card-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.leaderboard-trash-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink-soft);
+  font-size: 1rem;
+  line-height: 1;
+  box-shadow: none;
+}
+
+.leaderboard-trash-button:hover,
+.leaderboard-trash-button:focus-visible {
+  transform: none;
+  filter: none;
+  box-shadow: none;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.leaderboard-missing-specs {
+  margin-top: 12px;
 }
 
 .leaderboard-book-grid {
