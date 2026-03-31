@@ -19,7 +19,7 @@ WINDOW_DEFINITIONS = [
     {"key": "all_time", "label": "All Time", "days": None},
     {"key": "last_30_days", "label": "Last 30 Days", "days": 30},
     {"key": "last_7_days", "label": "Last 7 Days", "days": 7},
-    {"key": "last_1_day", "label": "Last 1 Day", "days": 1},
+    {"key": "yesterday", "label": "Yesterday's Results", "days": 1, "end_offset_days": 1},
 ]
 CONSENSUS_EDGE_THRESHOLDS = [0.1, 0.5, 1.0, 2.0, 4.0]
 
@@ -174,19 +174,36 @@ def _record_from_prediction(
     }
 
 
-def _window_start(as_of_date: pd.Timestamp, days: int | None) -> pd.Timestamp | None:
+def _window_end(as_of_date: pd.Timestamp, end_offset_days: int | None = None) -> pd.Timestamp:
+    normalized_as_of_date = pd.to_datetime(as_of_date).normalize()
+    if not end_offset_days:
+        return normalized_as_of_date
+    return normalized_as_of_date - pd.Timedelta(days=int(end_offset_days))
+
+
+def _window_start(
+    as_of_date: pd.Timestamp,
+    days: int | None,
+    end_offset_days: int | None = None,
+) -> pd.Timestamp | None:
     if days is None:
         return None
-    return pd.to_datetime(as_of_date).normalize() - pd.Timedelta(days=days - 1)
+    return _window_end(as_of_date, end_offset_days) - pd.Timedelta(days=days - 1)
 
 
-def _within_window(game_date: pd.Timestamp, *, as_of_date: pd.Timestamp, days: int | None) -> bool:
-    start = _window_start(as_of_date, days)
+def _within_window(
+    game_date: pd.Timestamp,
+    *,
+    as_of_date: pd.Timestamp,
+    days: int | None,
+    end_offset_days: int | None = None,
+) -> bool:
+    start = _window_start(as_of_date, days, end_offset_days)
     if start is None:
         return True
     normalized_game_date = pd.to_datetime(game_date).normalize()
-    normalized_as_of_date = pd.to_datetime(as_of_date).normalize()
-    return start <= normalized_game_date <= normalized_as_of_date
+    end = _window_end(as_of_date, end_offset_days)
+    return start <= normalized_game_date <= end
 
 
 def _summarize_spec_records(records: list[dict], spec_name: str, model_type: str) -> dict:
@@ -423,7 +440,12 @@ def _build_consensus_windows(
         filtered_records = [
             record
             for record in overlap_records
-            if _within_window(record["game_date"], as_of_date=as_of_date, days=window["days"])
+            if _within_window(
+                record["game_date"],
+                as_of_date=as_of_date,
+                days=window["days"],
+                end_offset_days=window.get("end_offset_days"),
+            )
         ]
         windows.append(
             {
@@ -629,12 +651,22 @@ def build_ats_leaderboard(
             filtered_records = [
                 record
                 for record in spec_records.get(spec_name, [])
-                if _within_window(record["game_date"], as_of_date=today, days=window["days"])
+                if _within_window(
+                    record["game_date"],
+                    as_of_date=today,
+                    days=window["days"],
+                    end_offset_days=window.get("end_offset_days"),
+                )
             ]
             filtered_book_records = [
                 record
                 for record in spec_book_records.get(spec_name, [])
-                if _within_window(record["game_date"], as_of_date=today, days=window["days"])
+                if _within_window(
+                    record["game_date"],
+                    as_of_date=today,
+                    days=window["days"],
+                    end_offset_days=window.get("end_offset_days"),
+                )
             ]
             row = _summarize_spec_records(
                 filtered_records,

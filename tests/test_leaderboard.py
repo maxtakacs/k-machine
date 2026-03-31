@@ -460,6 +460,47 @@ class LeaderboardBookBreakdownTests(unittest.TestCase):
         self.assertEqual(saved_row["sample_size"], 2)
         self.assertEqual(saved_row["thresholds"][1]["label"], "0.5+")
 
+    def test_build_ats_leaderboard_yesterday_window_uses_previous_day_results(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2026-03-30"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2026-03-30",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 7.0,
+                "bookmakers": [],
+            }
+        ]
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup", return_value={"predicted_strikeouts": 7.4}),
+            patch("k_machine.odds.leaderboard.pd.Timestamp.today", return_value=pd.Timestamp("2026-03-31")),
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={"active": (object(), {"model_type": "hist_gradient_boosting_poisson"})},
+                spec_names=["active"],
+            )
+
+        yesterday_window = result["windows"][-1]
+        self.assertEqual(yesterday_window["key"], "yesterday")
+        self.assertEqual(yesterday_window["label"], "Yesterday's Results")
+        self.assertEqual(yesterday_window["rows"][0]["sample_size"], 1)
+        self.assertEqual(yesterday_window["rows"][0]["wins"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

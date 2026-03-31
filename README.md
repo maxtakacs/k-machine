@@ -335,7 +335,7 @@ The betting-line workflow currently supports:
 - Poisson-based over/under probabilities for common strikeout lines and saved matchup lines
 - fair over/under American odds and expected-value calculations against saved bookmaker prices
 - calibration summaries with Brier score, log loss, over-rate buckets, and positive-EV recommendation tracking in archive/backtest summaries
-- an ATS leaderboard page with all-time, 30-day, 7-day, and 1-day windows for every saved spec
+- an ATS leaderboard page with all-time, 30-day, 7-day, and Yesterday's Results windows for every saved spec
 
 Important limitation:
 
