@@ -1679,7 +1679,9 @@ button {
 }
 
 .leaderboard-saved-consensuses {
-  flex: 0 0 auto;
+  display: grid;
+  flex: 1 1 100%;
+  justify-items: end;
 }
 
 .leaderboard-saved-consensuses > summary {
@@ -1693,7 +1695,9 @@ button {
 
 .leaderboard-saved-consensuses-menu {
   margin-top: 12px;
-  min-width: min(980px, calc(100vw - 96px));
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .leaderboard-saved-window {
