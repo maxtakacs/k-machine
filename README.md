@@ -36,6 +36,7 @@ It currently supports:
 - attempting live line pulls for any future slate date when compare-to-line is enabled, not just the next day
 - retrying The Odds API requests with bounded backoff when HTTP 429 rate limits occur so missed lines can still be fetched
 - refreshing the current-month Statcast cache instead of treating it as immutable, so newly finished games can settle without waiting for the next month
+- automatically refreshing the chunk that contains yesterday during corpus rebuilds, including month rollovers, so end-of-month games do not stay stuck behind a stale partial cache
 - converting point forecasts into Poisson-based line-clear probabilities, fair prices, and EV summaries
 - caching live betting lines locally for reuse
 - skipping repeat provider pulls for exact matchup keys when local quotes already exist (including accented/unaccented pitcher-name variants)

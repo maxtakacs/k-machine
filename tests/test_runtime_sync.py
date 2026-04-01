@@ -8,10 +8,41 @@ from unittest.mock import patch
 
 import pandas as pd
 
+from k_machine.data.corpus import _should_refresh_cached_chunk
 from k_machine.runtime.sync import _corpus_is_current, _ensure_model_current
 
 
 class RuntimeSyncFallbackTests(unittest.TestCase):
+    def test_should_refresh_cached_chunk_for_current_month_day(self) -> None:
+        with patch("k_machine.data.corpus.pd.Timestamp.today", return_value=pd.Timestamp("2026-03-31")):
+            result = _should_refresh_cached_chunk(
+                "2026-03-01",
+                "2026-03-31",
+                requested_end="2026-03-31",
+            )
+
+        self.assertTrue(result)
+
+    def test_should_refresh_cached_chunk_for_previous_month_when_it_contains_yesterday(self) -> None:
+        with patch("k_machine.data.corpus.pd.Timestamp.today", return_value=pd.Timestamp("2026-04-01")):
+            result = _should_refresh_cached_chunk(
+                "2026-03-01",
+                "2026-03-31",
+                requested_end="2026-04-01",
+            )
+
+        self.assertTrue(result)
+
+    def test_should_not_refresh_old_closed_month_chunk(self) -> None:
+        with patch("k_machine.data.corpus.pd.Timestamp.today", return_value=pd.Timestamp("2026-04-01")):
+            result = _should_refresh_cached_chunk(
+                "2026-02-01",
+                "2026-02-28",
+                requested_end="2026-04-01",
+            )
+
+        self.assertFalse(result)
+
     def test_corpus_is_not_current_when_requested_end_is_today_but_starter_table_lags_yesterday(self) -> None:
         metadata = {
             "requested_end_date": "2026-03-27",

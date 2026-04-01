@@ -94,10 +94,14 @@ def monthly_cache_path(chunk_start: str, chunk_end: str) -> Path:
     return MONTHLY_CACHE_DIR / f"statcast_{chunk_start}_{chunk_end}.parquet"
 
 
-def _should_refresh_cached_chunk(chunk_start: str, *, requested_end: str) -> bool:
+def _should_refresh_cached_chunk(chunk_start: str, chunk_end: str, *, requested_end: str) -> bool:
     current_day = pd.Timestamp.today().normalize()
     requested_end_date = pd.Timestamp(requested_end).normalize()
     chunk_start_date = pd.Timestamp(chunk_start).normalize()
+    chunk_end_date = pd.Timestamp(chunk_end).normalize()
+    yesterday = current_day - pd.Timedelta(days=1)
+    if requested_end_date >= current_day and chunk_end_date >= yesterday:
+        return True
     return (
         requested_end_date.year == current_day.year
         and requested_end_date.month == current_day.month
@@ -129,6 +133,7 @@ def fetch_statcast_corpus(start_date: str, end_date: str) -> pd.DataFrame:
         cache_path = monthly_cache_path(chunk_start, chunk_end)
         refresh_cached_chunk = cache_path.exists() and _should_refresh_cached_chunk(
             chunk_start,
+            chunk_end,
             requested_end=end_date,
         )
         if cache_path.exists() and not refresh_cached_chunk:
