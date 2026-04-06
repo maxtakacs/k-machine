@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 import re
+import time
 
 import numpy as np
 import pandas as pd
@@ -23,6 +24,8 @@ MLB_TEAM_ROSTER_URL = "https://statsapi.mlb.com/api/v1/teams/{team_id}/roster"
 STATCAST_MONTHLY_DIR = RAW_DATA_DIR / "statcast_monthly"
 LINEUP_WINDOWS = {"365d": 365, "730d": 730}
 STRIKEOUT_EVENTS = {"strikeout", "strikeout_double_play"}
+LINEUP_LOOKUP_RETRY_ATTEMPTS = 4
+LINEUP_LOOKUP_RETRY_BACKOFF_SECONDS = 1.5
 POSITION_ALIASES = {
     "CATCHER": "C",
     "FIRST BASE": "1B",
@@ -86,6 +89,29 @@ def _default_lineup_snapshot() -> dict[str, float]:
     snapshot["lineup_lefty_share"] = np.nan
     snapshot["lineup_righty_share"] = np.nan
     return snapshot
+
+
+def _get_json_with_retries(
+    url: str,
+    *,
+    params: dict | None = None,
+    timeout: int = 30,
+    attempts: int = LINEUP_LOOKUP_RETRY_ATTEMPTS,
+    backoff_seconds: float = LINEUP_LOOKUP_RETRY_BACKOFF_SECONDS,
+) -> dict:
+    last_error: Exception | None = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            response = requests.get(url, params=params, timeout=timeout)
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as exc:
+            last_error = exc
+            if attempt >= max(1, attempts):
+                break
+            time.sleep(backoff_seconds * attempt)
+    assert last_error is not None
+    raise last_error
 
 
 def _normalize_position(raw_position: object) -> str | None:
@@ -369,13 +395,11 @@ def _historical_actual_lineup(
 
 
 def _fetch_schedule_games(game_date: pd.Timestamp) -> list[dict]:
-    response = requests.get(
+    payload = _get_json_with_retries(
         MLB_SCHEDULE_URL,
         params={"sportId": 1, "date": pd.to_datetime(game_date).strftime("%Y-%m-%d")},
         timeout=30,
     )
-    response.raise_for_status()
-    payload = response.json()
     dates = payload.get("dates", [])
     if not dates:
         return []
@@ -433,9 +457,7 @@ def _resolve_scheduled_matchup_game(
 
 
 def _fetch_boxscore_payload(game_pk: int) -> dict:
-    response = requests.get(MLB_BOXSCORE_URL.format(game_pk=game_pk), timeout=30)
-    response.raise_for_status()
-    return response.json()
+    return _get_json_with_retries(MLB_BOXSCORE_URL.format(game_pk=game_pk), timeout=30)
 
 
 def _extract_lineup_hitters_from_team_payload(team_payload: dict) -> list[dict]:
@@ -471,9 +493,7 @@ def _team_payload_for_code(boxscore_payload: dict, team_code: str) -> dict | Non
 
 @lru_cache(maxsize=1)
 def _team_lookup_maps() -> tuple[dict[str, int], dict[int, str], dict[str, str]]:
-    response = requests.get(MLB_TEAMS_URL, params={"sportId": 1}, timeout=30)
-    response.raise_for_status()
-    teams = response.json().get("teams", [])
+    teams = _get_json_with_retries(MLB_TEAMS_URL, params={"sportId": 1}, timeout=30).get("teams", [])
     code_to_id: dict[str, int] = {}
     id_to_code: dict[int, str] = {}
     name_to_code: dict[str, str] = {}
@@ -513,13 +533,11 @@ def _resolve_team_id(team_code: str) -> int | None:
 
 
 def _fetch_active_roster(team_id: int) -> list[dict]:
-    response = requests.get(
+    roster = _get_json_with_retries(
         MLB_TEAM_ROSTER_URL.format(team_id=team_id),
         params={"rosterType": "active", "hydrate": "person"},
         timeout=30,
-    )
-    response.raise_for_status()
-    roster = response.json().get("roster", [])
+    ).get("roster", [])
     players: list[dict] = []
     for row in roster:
         person = row.get("person", {})
@@ -542,9 +560,9 @@ def _fetch_active_roster(team_id: int) -> list[dict]:
 
 @lru_cache(maxsize=2048)
 def _fetch_player_bat_side(player_id: int) -> str | None:
-    response = requests.get(f"https://statsapi.mlb.com/api/v1/people/{int(player_id)}", timeout=30)
-    response.raise_for_status()
-    people = response.json().get("people", [])
+    people = _get_json_with_retries(f"https://statsapi.mlb.com/api/v1/people/{int(player_id)}", timeout=30).get(
+        "people", []
+    )
     if not people:
         return None
     bat_side = people[0].get("batSide", {}) or {}

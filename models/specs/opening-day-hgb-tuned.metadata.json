@@ -108,98 +108,98 @@
       "min_samples_leaf": 10,
       "l2_regularization": 0.0
     },
-    "training_cutoff": "2026-03-30",
+    "training_cutoff": "2026-04-04",
     "training_window": "all_available",
     "training_start_date": "2023-03-30",
-    "split_date": "2025-06-12",
-    "train_rows": 11752.0,
-    "test_rows": 2950.0,
-    "mae": 1.802124569894204,
-    "rmse": 2.269737965460473,
-    "r2": 0.15755386605514565,
-    "baseline_mae": 1.9751644725456035,
+    "split_date": "2025-06-16",
+    "train_rows": 11858.0,
+    "test_rows": 2966.0,
+    "mae": 1.794571275478865,
+    "rmse": 2.2547008920932714,
+    "r2": 0.16060884782897566,
+    "baseline_mae": 1.974774947010062,
     "decay_constant_days": 90.0,
-    "source_max_date": "2026-03-30",
+    "source_max_date": "2026-04-04",
     "feature_count": 86.0,
     "test_fraction": 0.2,
     "walk_forward": {
       "enabled": true,
       "split_count": 4,
-      "mae": 1.8106844617600664,
-      "rmse": 2.2651422301666053,
-      "r2": 0.1708977867262602,
+      "mae": 1.8101990609564622,
+      "rmse": 2.261093304830891,
+      "r2": 0.17300283129307004,
       "folds": [
         {
           "fold_index": 1,
-          "train_rows": 2942,
-          "valid_rows": 2940,
-          "train_end_date": "2023-07-22",
-          "valid_start_date": "2023-07-22",
-          "valid_end_date": "2024-05-05",
-          "mae": 1.787559229557776,
-          "rmse": 2.2423673197755245,
-          "r2": 0.18874767466645415
+          "train_rows": 2968,
+          "valid_rows": 2964,
+          "train_end_date": "2023-07-23",
+          "valid_start_date": "2023-07-23",
+          "valid_end_date": "2024-05-07",
+          "mae": 1.7891150880069853,
+          "rmse": 2.2458211535767765,
+          "r2": 0.1847555376874126
         },
         {
           "fold_index": 2,
-          "train_rows": 5882,
-          "valid_rows": 2940,
-          "train_end_date": "2024-05-05",
-          "valid_start_date": "2024-05-05",
-          "valid_end_date": "2024-08-27",
-          "mae": 1.8412575368036432,
-          "rmse": 2.282917712273058,
-          "r2": 0.1754540014290732
+          "train_rows": 5932,
+          "valid_rows": 2964,
+          "train_end_date": "2024-05-07",
+          "valid_start_date": "2024-05-07",
+          "valid_end_date": "2024-08-30",
+          "mae": 1.8487747045295884,
+          "rmse": 2.286308270079539,
+          "r2": 0.17409239153276135
         },
         {
           "fold_index": 3,
-          "train_rows": 8822,
-          "valid_rows": 2940,
-          "train_end_date": "2024-08-27",
-          "valid_start_date": "2024-08-27",
-          "valid_end_date": "2025-06-12",
-          "mae": 1.8150547444069849,
-          "rmse": 2.2660676992381976,
-          "r2": 0.16006648610604557
+          "train_rows": 8896,
+          "valid_rows": 2964,
+          "train_end_date": "2024-08-30",
+          "valid_start_date": "2024-08-30",
+          "valid_end_date": "2025-06-16",
+          "mae": 1.8142650792427455,
+          "rmse": 2.265012617154865,
+          "r2": 0.16762334871690698
         },
         {
           "fold_index": 4,
-          "train_rows": 11762,
-          "valid_rows": 2940,
-          "train_end_date": "2025-06-12",
-          "valid_start_date": "2025-06-12",
-          "valid_end_date": "2026-03-30",
-          "mae": 1.7988663362718609,
-          "rmse": 2.2692161893796414,
-          "r2": 0.15932298470346784
+          "train_rows": 11860,
+          "valid_rows": 2964,
+          "train_end_date": "2025-06-16",
+          "valid_start_date": "2025-06-16",
+          "valid_end_date": "2026-04-04",
+          "mae": 1.7886413720465297,
+          "rmse": 2.247231178512383,
+          "r2": 0.16554004723519922
         }
       ]
     },
     "ats": {
-      "line_coverage": 0.03932203389830508,
-      "line_matched_games": 116,
-      "available_games": 2950,
+      "line_coverage": 0.07720836142953473,
+      "line_matched_games": 229,
+      "available_games": 2966,
       "thresholds": {
         "0.0": {
-          "eligible": 116,
-          "wins": 63,
-          "losses": 53,
+          "eligible": 229,
+          "wins": 125,
+          "losses": 104,
           "pushes": 0,
-          "win_rate": 0.5431034482758621
+          "win_rate": 0.5458515283842795
         },
         "1.0": {
-          "eligible": 20,
-          "wins": 14,
-          "losses": 6,
+          "eligible": 40,
+          "wins": 23,
+          "losses": 17,
           "pushes": 0,
-          "win_rate": 0.7
+          "win_rate": 0.575
         },
         "2.0": {
-          "eligible": 1,
+          "eligible": 2,
           "wins": 1,
-          "losses": 0,
+          "losses": 1,
           "pushes": 0,
-          "win_rate": 1.0
+          "win_rate": 0.5
         },
         "3.0": {
           "eligible": 0,
@@ -210,66 +210,72 @@
         }
       },
       "market": {
-        "market_rows": 116,
-        "calibration_rows": 116,
-        "brier_score": 0.25180418290912765,
-        "log_loss": 0.6959366621643224,
-        "avg_over_probability": 0.4619986978425365,
-        "actual_over_rate": 0.5172413793103449,
-        "positive_ev_rows": 101,
-        "avg_over_ev": -0.10582656478669195,
-        "avg_under_ev": 0.04035712937206219,
-        "recommended_bets": 101,
+        "market_rows": 229,
+        "calibration_rows": 229,
+        "brier_score": 0.2533970092572416,
+        "log_loss": 0.7031854777051654,
+        "avg_over_probability": 0.45611574470098276,
+        "actual_over_rate": 0.49344978165938863,
+        "positive_ev_rows": 206,
+        "avg_over_ev": -0.10966037966302054,
+        "avg_under_ev": 0.04702161857069638,
+        "recommended_bets": 206,
         "recommended_pending": 0,
-        "recommended_wins": 56,
-        "recommended_losses": 45,
+        "recommended_wins": 108,
+        "recommended_losses": 98,
         "recommended_pushes": 0,
-        "recommended_win_rate": 0.5544554455445545,
-        "recommended_roi": 0.07741352579257982,
-        "avg_recommended_ev": 0.1867953646426544,
+        "recommended_win_rate": 0.5242718446601942,
+        "recommended_roi": 0.020895381286322443,
+        "avg_recommended_ev": 0.17770763305549922,
         "avg_realized_edge": null,
         "calibration_buckets": [
           {
-            "bucket": "10-20%",
-            "count": 3,
-            "mean_probability": 0.14072944042738386,
+            "bucket": "00-10%",
+            "count": 1,
+            "mean_probability": 0.058567666499650464,
             "actual_rate": 0.0
           },
           {
+            "bucket": "10-20%",
+            "count": 5,
+            "mean_probability": 0.16073230386380194,
+            "actual_rate": 0.6
+          },
+          {
             "bucket": "20-30%",
-            "count": 9,
-            "mean_probability": 0.2649207818222227,
-            "actual_rate": 0.5555555555555556
+            "count": 22,
+            "mean_probability": 0.2656535949095918,
+            "actual_rate": 0.45454545454545453
           },
           {
             "bucket": "30-40%",
-            "count": 21,
-            "mean_probability": 0.33945296587952484,
-            "actual_rate": 0.47619047619047616
+            "count": 46,
+            "mean_probability": 0.3600943101286829,
+            "actual_rate": 0.41304347826086957
           },
           {
             "bucket": "40-50%",
-            "count": 37,
-            "mean_probability": 0.4480347686428253,
-            "actual_rate": 0.5135135135135135
+            "count": 72,
+            "mean_probability": 0.454817659769163,
+            "actual_rate": 0.4583333333333333
           },
           {
             "bucket": "50-60%",
-            "count": 31,
-            "mean_probability": 0.5607058516899371,
-            "actual_rate": 0.5161290322580645
+            "count": 54,
+            "mean_probability": 0.5470339641390782,
+            "actual_rate": 0.5555555555555556
           },
           {
             "bucket": "60-70%",
-            "count": 13,
-            "mean_probability": 0.6367145769507361,
-            "actual_rate": 0.6153846153846154
+            "count": 24,
+            "mean_probability": 0.6374930755601763,
+            "actual_rate": 0.6666666666666666
           },
           {
             "bucket": "70-80%",
-            "count": 2,
-            "mean_probability": 0.7102019830249497,
-            "actual_rate": 1.0
+            "count": 5,
+            "mean_probability": 0.7186039232883544,
+            "actual_rate": 0.4
           }
         ]
       }

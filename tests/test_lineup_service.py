@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -220,6 +220,32 @@ class LineupServiceTests(unittest.TestCase):
             )
 
         self.assertIsNone(snapshot)
+
+    def test_get_json_with_retries_retries_transient_request_failures(self) -> None:
+        response = MagicMock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"ok": True}
+
+        with patch.object(
+            service.requests,
+            "get",
+            side_effect=[
+                service.requests.ConnectionError("first failure"),
+                service.requests.Timeout("second failure"),
+                response,
+            ],
+        ) as mocked_get, patch.object(service.time, "sleep") as mocked_sleep:
+            payload = service._get_json_with_retries(
+                "https://statsapi.mlb.com/api/v1/test",
+                params={"sportId": 1},
+                timeout=5,
+                attempts=3,
+                backoff_seconds=0.25,
+            )
+
+        self.assertEqual(payload, {"ok": True})
+        self.assertEqual(mocked_get.call_count, 3)
+        self.assertEqual(mocked_sleep.call_count, 2)
 
     def test_cached_projected_lineup_is_upgraded_to_confirmed_on_final_recheck(self) -> None:
         starts = _starts_frame()

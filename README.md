@@ -29,6 +29,7 @@ It currently supports:
 - using confirmed or saved lineups automatically for any spec when lineup data exists
 - distinguishing official lineups from projected lineups in prediction output and saved results
 - rechecking MLB Stats API one final time for an official lineup before any projected-lineup prediction runs
+- retrying mandatory MLB Stats API lineup lookups before treating a schedule, boxscore, roster, or team lookup as unavailable
 - generating projected lineups from the most recent same-season regular-season game against the same pitcher handedness when no official lineup is posted yet
 - replacing inactive hitters in generated projected lineups from the current active roster using the same position first, then similar positions, before falling back to no lineup projection
 - comparing projections to strikeout betting lines
@@ -112,9 +113,10 @@ Important note:
 - lineup-aware features are available in the historical corpus and feature catalog now
 - pregame predictions can now use official or projected lineups, and historical predictions can infer actual lineups from cached Statcast
 - all saved specs now use lineup context automatically when it exists
+- lineup resolution now retries mandatory MLB Stats API schedule, boxscore, team, roster, and player-side lookups before treating a request as failed
 - when no official lineup is available, the system can build a projected lineup from the most recent completed regular-season game in the same season against the same pitcher handedness
 - generated projected lineups replace inactive hitters from the current active roster by exact position first, then by similar positions such as corner-to-center outfield or second-base-to-shortstop
-- if no prior same-hand game exists, or if no active same/similar-position replacement can be found, prediction falls back to the missing-safe non-lineup path automatically
+- prediction falls back to the missing-safe non-lineup path automatically when no prior same-hand game exists or the required lineup lookups still fail after retries
 - projected lineups always trigger one last official MLB Stats API confirmation attempt before the prediction is scored
 - manual lineup imports are supported through `scripts/import_lineups.py`, and confirmed upcoming lineups can be harvested from MLB Stats API boxscores when available
 - live schedule parsing now falls back to MLB team IDs and full team names when the schedule feed omits team abbreviations, so slate loading and official-lineup lookups still resolve the correct clubs
