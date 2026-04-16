@@ -15,6 +15,7 @@ RAW_DATA_DIR = DATA_DIR / "raw"
 ODDS_DATA_DIR = DATA_DIR / "odds"
 LINEUP_DATA_DIR = DATA_DIR / "lineups"
 PREDICTION_DATA_DIR = DATA_DIR / "predictions"
+WEATHER_DATA_DIR = DATA_DIR / "weather"
 DOCS_DIR = ROOT / "docs"
 MODEL_DIR = ROOT / "models"
 OUTPUT_DIR = ROOT / "outputs"
@@ -37,6 +38,9 @@ ODDS_SELECTED_LINES_PATH = ODDS_DATA_DIR / "selected_strikeout_lines.json"
 ODDS_SAVED_CONSENSUS_GROUPS_PATH = ODDS_DATA_DIR / "saved_consensus_groups.json"
 LINEUP_CACHE_PATH = LINEUP_DATA_DIR / "saved_lineups.json"
 PREDICTION_ARCHIVE_PATH = PREDICTION_DATA_DIR / "prediction_archive.json"
+WEATHER_HOURLY_CACHE_PATH = WEATHER_DATA_DIR / "hourly_weather_cache.json"
+WEATHER_SCHEDULE_CACHE_PATH = WEATHER_DATA_DIR / "schedule_cache.json"
+WEATHER_VENUE_CACHE_PATH = WEATHER_DATA_DIR / "venue_cache.json"
 CORPUS_START_DATE = "2023-01-01"
 DEFAULT_TRAINING_WINDOW = "all_available"
 DEFAULT_MODEL_TYPE = "hist_gradient_boosting_poisson"
@@ -147,9 +151,25 @@ WORKLOAD_LEASH_FEATURES = [
     "pitcher_expected_outs_last_5",
 ]
 WORKLOAD_TRACK_FEATURES = WORKLOAD_EFFICIENCY_FEATURES + WORKLOAD_LEASH_FEATURES
+WEATHER_FEATURES = [
+    "weather_temperature_f",
+    "weather_apparent_temperature_f",
+    "weather_relative_humidity_pct",
+    "weather_precipitation_probability_pct",
+    "weather_wind_speed_mph",
+    "weather_wind_gusts_mph",
+    "weather_venue_has_roof",
+]
 BASELINE_FEATURES = [
     "home_start",
     "month",
+    "weather_temperature_f",
+    "weather_apparent_temperature_f",
+    "weather_relative_humidity_pct",
+    "weather_precipitation_probability_pct",
+    "weather_wind_speed_mph",
+    "weather_wind_gusts_mph",
+    "weather_venue_has_roof",
     "days_rest",
     "pitcher_start_number",
     "prev_start_strikeouts",
@@ -753,6 +773,27 @@ FEATURE_CATALOG = {
         (
             "pitcher_expected_outs_last_5",
             "Heuristic expected outs for the upcoming start based on recent innings, pitch ceiling, rest, and removal patterns.",
+        ),
+    ],
+    "Weather": [
+        ("weather_temperature_f", "Forecast or historical game-time temperature at the home venue."),
+        (
+            "weather_apparent_temperature_f",
+            "Forecast or historical game-time apparent temperature at the home venue.",
+        ),
+        (
+            "weather_relative_humidity_pct",
+            "Forecast or historical game-time relative humidity at the home venue.",
+        ),
+        (
+            "weather_precipitation_probability_pct",
+            "Forecast or historical game-time precipitation probability at the home venue.",
+        ),
+        ("weather_wind_speed_mph", "Forecast or historical game-time wind speed at the home venue."),
+        ("weather_wind_gusts_mph", "Forecast or historical game-time wind gust speed at the home venue."),
+        (
+            "weather_venue_has_roof",
+            "Static home-venue flag indicating whether the park has a roof or dome structure.",
         ),
     ],
     "Pitch Mix": [

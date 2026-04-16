@@ -91,6 +91,7 @@ def ensure_app_storage_ready() -> Path:
     ensure_directory(root / "data" / "odds")
     ensure_directory(root / "data" / "lineups")
     ensure_directory(root / "data" / "predictions")
+    ensure_directory(root / "data" / "weather")
     ensure_directory(root / "docs")
     ensure_directory(root / "models")
     ensure_directory(root / "outputs")

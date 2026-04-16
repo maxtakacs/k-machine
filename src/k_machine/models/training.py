@@ -66,6 +66,7 @@ def train_baseline_model(
     metadata_path: Path,
     training_cutoff: pd.Timestamp,
     decay_constant_days: float = 90.0,
+    prior_season_discount: float = 1.0,
     training_window: str = DEFAULT_TRAINING_WINDOW,
     model_type: str = DEFAULT_MODEL_TYPE,
 ) -> TrainingArtifacts:
@@ -74,6 +75,7 @@ def train_baseline_model(
         selected_features=BASELINE_FEATURES,
         training_cutoff=training_cutoff,
         decay_constant_days=decay_constant_days,
+        prior_season_discount=prior_season_discount,
         training_window=training_window,
         model_type=model_type,
         test_fraction=0.2,
@@ -258,6 +260,7 @@ def train_feature_model(
     selected_features: list[str],
     training_cutoff: pd.Timestamp,
     decay_constant_days: float = 90.0,
+    prior_season_discount: float = 1.0,
     training_window: str = DEFAULT_TRAINING_WINDOW,
     model_type: str = DEFAULT_MODEL_TYPE,
     model_params: dict[str, object] | None = None,
@@ -269,6 +272,7 @@ def train_feature_model(
         selected_features=selected_features,
         training_cutoff=training_cutoff,
         decay_constant_days=decay_constant_days,
+        prior_season_discount=prior_season_discount,
         training_window=training_window,
         model_type=model_type,
         model_params=model_params,
@@ -364,6 +368,7 @@ def build_walk_forward_summary(
     model_type: str,
     model_params: dict[str, object] | None = None,
     decay_constant_days: float = 90.0,
+    prior_season_discount: float = 1.0,
     split_count: int = DEFAULT_WALK_FORWARD_SPLITS,
 ) -> dict[str, object]:
     if int(split_count) <= 1:
@@ -399,6 +404,7 @@ def build_walk_forward_summary(
             dates=fold_dates,
             cutoff_date=fold_cutoff,
             decay_constant_days=decay_constant_days,
+            prior_season_discount=prior_season_discount,
         )
         model = _fit_weighted_model(
             model_type=model_type,
@@ -445,6 +451,7 @@ def evaluate_feature_model(
     selected_features: list[str],
     training_cutoff: pd.Timestamp,
     decay_constant_days: float = 90.0,
+    prior_season_discount: float = 1.0,
     training_window: str = DEFAULT_TRAINING_WINDOW,
     model_type: str = DEFAULT_MODEL_TYPE,
     model_params: dict[str, object] | None = None,
@@ -479,6 +486,7 @@ def evaluate_feature_model(
         dates=frame.loc[train_mask, "game_date"],
         cutoff_date=training_cutoff,
         decay_constant_days=decay_constant_days,
+        prior_season_discount=prior_season_discount,
     )
 
     model = _fit_weighted_model(
@@ -524,6 +532,7 @@ def evaluate_feature_model(
         model_type=model_type,
         model_params=model_params,
         decay_constant_days=decay_constant_days,
+        prior_season_discount=prior_season_discount,
         split_count=walk_forward_splits,
     )
 
@@ -543,6 +552,7 @@ def evaluate_feature_model(
         "r2": float(r2_score(y_test, predictions)),
         "baseline_mae": float(mean_absolute_error(y_test, np.repeat(y_train.mean(), len(y_test)))),
         "decay_constant_days": float(decay_constant_days),
+        "prior_season_discount": float(prior_season_discount),
         "source_max_date": frame["game_date"].max().strftime("%Y-%m-%d"),
         "feature_count": float(len(selected_features)),
         "test_fraction": float(test_fraction),
@@ -556,6 +566,7 @@ def evaluate_feature_model(
         dates=frame["game_date"],
         cutoff_date=training_cutoff,
         decay_constant_days=decay_constant_days,
+        prior_season_discount=prior_season_discount,
     )
     final_model = _fit_weighted_model(
         model_type=model_type,

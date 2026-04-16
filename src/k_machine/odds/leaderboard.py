@@ -12,7 +12,7 @@ from k_machine.odds.service import (
     normalize_pitcher_key,
     normalize_team_code,
 )
-from k_machine.predict.service import predict_matchup
+from k_machine.predict.service import predict_matchup, prepare_matchup_prediction_inputs
 
 
 WINDOW_DEFINITIONS = [
@@ -70,11 +70,24 @@ def collect_ats_evaluation_rows(
                 "actual_strikeouts": actual_strikeouts,
             }
         )
-    return evaluation_rows, {
-        "history_quotes": len(available_line_history),
-        "selected_lines": len(available_selected_lines),
+    return evaluation_rows, summarize_ats_line_database_rows(
+        selected_lines=available_selected_lines,
+        line_history=available_line_history,
+        evaluation_rows=evaluation_rows,
+    )
+
+
+def summarize_ats_line_database_rows(
+    *,
+    selected_lines: list[dict],
+    line_history: list[dict],
+    evaluation_rows: list[dict],
+) -> dict[str, int]:
+    return {
+        "history_quotes": len(line_history),
+        "selected_lines": len(selected_lines),
         "settled_matchups": len(evaluation_rows),
-        "unsettled_matchups": max(len(available_selected_lines) - len(evaluation_rows), 0),
+        "unsettled_matchups": max(len(selected_lines) - len(evaluation_rows), 0),
     }
 
 
@@ -518,18 +531,24 @@ def build_ats_leaderboard(
     consensus_spec_names: list[str] | None = None,
     saved_consensus_groups: list[dict] | None = None,
     archive_rows: list[dict] | None = None,
+    evaluation_rows: list[dict] | None = None,
+    line_database: dict[str, int] | None = None,
+    recompute_missing_predictions: bool = True,
 ) -> dict:
-    selected_lines = load_selected_lines()
-    line_history = load_line_history()
-    evaluation_rows, line_database = collect_ats_evaluation_rows(
-        starts=starts,
-        selected_lines=selected_lines,
-        line_history=line_history,
-    )
+    resolved_evaluation_rows = evaluation_rows
+    resolved_line_database = line_database
+    if resolved_evaluation_rows is None or resolved_line_database is None:
+        selected_lines = load_selected_lines()
+        line_history = load_line_history()
+        resolved_evaluation_rows, resolved_line_database = collect_ats_evaluation_rows(
+            starts=starts,
+            selected_lines=selected_lines,
+            line_history=line_history,
+        )
     if not spec_names:
         return {
             "generated_at": _generated_at(),
-            "line_database": line_database,
+            "line_database": resolved_line_database,
             "bucket_labels": _bucket_labels(),
             "consensus": {
                 "selected_specs": [],
@@ -543,11 +562,12 @@ def build_ats_leaderboard(
     today = pd.Timestamp.today().normalize()
     selected_consensus_specs = _consensus_spec_names(spec_names, consensus_spec_names)
     archived_predictions = _archive_rows_by_spec_matchup(archive_rows or [])
+    prepared_prediction_inputs_cache: dict[tuple, dict] = {}
 
     spec_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
     spec_book_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
     prediction_errors: dict[str, int] = {spec_name: 0 for spec_name in spec_names}
-    for row in evaluation_rows:
+    for row in resolved_evaluation_rows:
         game_date = row["game_date"]
         line = row["line"]
         actual_strikeouts = row["actual_strikeouts"]
@@ -573,21 +593,49 @@ def build_ats_leaderboard(
                 if model_bundle is not None:
                     metadata = model_bundle[1]
             else:
+                if not recompute_missing_predictions:
+                    prediction_errors[spec_name] += 1
+                    continue
                 model_bundle = model_bundles.get(spec_name)
                 if model_bundle is None:
                     prediction_errors[spec_name] += 1
                     continue
                 model, metadata = model_bundle
+                expected_features = tuple(str(feature) for feature in metadata.get("features", []))
+                cutoff_date = pd.to_datetime(game_date) - pd.Timedelta(days=1)
+                prepared_inputs_key = (
+                    expected_features,
+                    str(line["pitcher"]),
+                    str(line["opponent_team"]),
+                    bool(line["home_start"]),
+                    pd.to_datetime(game_date).strftime("%Y-%m-%d"),
+                )
                 try:
+                    prepared_inputs = prepared_prediction_inputs_cache.get(prepared_inputs_key)
+                    if prepared_inputs is None:
+                        try:
+                            prepared_inputs = prepare_matchup_prediction_inputs(
+                                starts=starts,
+                                metadata=metadata,
+                                pitcher=str(line["pitcher"]),
+                                opponent_team=str(line["opponent_team"]),
+                                cutoff_date=cutoff_date,
+                                home_start=1 if bool(line["home_start"]) else 0,
+                                matchup_date=game_date,
+                            )
+                            prepared_prediction_inputs_cache[prepared_inputs_key] = prepared_inputs
+                        except Exception:  # noqa: BLE001
+                            prepared_inputs = None
                     prediction = predict_matchup(
                         starts=starts,
                         model=model,
                         metadata=metadata,
                         pitcher=str(line["pitcher"]),
                         opponent_team=str(line["opponent_team"]),
-                        cutoff_date=game_date,
+                        cutoff_date=cutoff_date,
                         home_start=1 if bool(line["home_start"]) else 0,
                         matchup_date=game_date,
+                        prepared_inputs=prepared_inputs,
                     )
                     predicted_strikeouts = float(prediction["predicted_strikeouts"])
                     comparison = compare_prediction_to_line(
@@ -694,7 +742,7 @@ def build_ats_leaderboard(
 
     return {
         "generated_at": _generated_at(),
-        "line_database": line_database,
+        "line_database": resolved_line_database,
         "bucket_labels": _bucket_labels(),
         "consensus": {
             "selected_specs": selected_consensus_specs,

@@ -2,6 +2,8 @@
 
 Local MLB starting pitcher strikeout prediction system built around `pybaseball`, local tabular ML models, and a Flask UI.
 
+Repository-wide architecture and workflow context for future agents now lives in [AGENTS.md](/Users/maxxe/VSCode/Projects/k-machine/AGENTS.md).
+
 The current UI uses a darker graphite, futuristic-minimal frontend with a full app-wide redesign across
 the workbench, slate board, model tuner, archive, backtests, and ATS leaderboard.
 
@@ -18,6 +20,7 @@ It currently supports:
 - deriving a starter-level training table from pitch-level data
 - training multiple scikit-learn regression models for strikeout prediction
 - running optional H2O AutoML experiments against the same engineered feature table with retained saved specs
+- attaching game-time weather context from MLB schedule/venue metadata plus Open-Meteo historical and forecast data
 - predicting single matchups from the CLI and from a local web UI
 - projecting an entire MLB daily slate from probable starters
 - auto-resolving today's slate or the next eligible regular-season/postseason slate up to 30 days ahead
@@ -59,9 +62,9 @@ It currently supports:
 
 Current saved corpus state:
 
-- raw pitch rows: `2,309,254`
-- starter rows: `14,578`
-- starter date range: `2023-03-30` through `2025-09-28`
+- raw pitch rows: `2,388,675`
+- starter rows: `14,882`
+- starter date range: `2023-03-30` through `2026-04-06`
 
 ### Feature engineering
 
@@ -70,6 +73,7 @@ The baseline feature pipeline currently includes:
 - game context
   - home/away
   - month
+  - game-time weather: temperature, apparent temperature, humidity, precipitation probability, wind speed, wind gusts, and roof/dome flag
   - days rest
   - pitcher start number
   - previous start strikeouts
@@ -116,6 +120,17 @@ Important note:
 - lineup resolution now retries mandatory MLB Stats API schedule, boxscore, team, roster, and player-side lookups before treating a request as failed
 - when no official lineup is available, the system can build a projected lineup from the most recent completed regular-season game in the same season against the same pitcher handedness
 - generated projected lineups replace inactive hitters from the current active roster by exact position first, then by similar positions such as corner-to-center outfield or second-base-to-shortstop
+
+### Weather context
+
+- historical training rows and historical matchup evaluation now attach scheduled first-pitch weather by joining MLB schedule/venue metadata to Open-Meteo hourly history
+- future matchup predictions can request forecast weather for the scheduled first-pitch hour
+- if a future forecast hour is unavailable, prediction falls back to a same-date recent climatology proxy rather than dropping the weather fields entirely
+- weather caches live under `data/weather/`:
+  - `schedule_cache.json`
+  - `venue_cache.json`
+  - `hourly_weather_cache.json`
+- the first saved weather challenger is [feature_specs/weather-active-hgb.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/weather-active-hgb.json), which keeps the active HistGB hyperparameters fixed and adds the weather feature group for side-by-side evaluation
 - prediction falls back to the missing-safe non-lineup path automatically when no prior same-hand game exists or the required lineup lookups still fail after retries
 - projected lineups always trigger one last official MLB Stats API confirmation attempt before the prediction is scored
 - manual lineup imports are supported through `scripts/import_lineups.py`, and confirmed upcoming lineups can be harvested from MLB Stats API boxscores when available
@@ -149,6 +164,14 @@ The active spec writes to the top-level `models/` directory, and named saved spe
 Saved spec definitions also now carry generic `runtime_backend` and `artifact_strategy` fields so future
 non-sklearn experiment tracks can plug into the same leaderboard and promotion flow without rewriting the
 spec format first.
+
+Saved-spec artifact freshness now treats `decay_constant_days` as part of the training identity. A decay-only
+challenger must retrain and persist its own artifact instead of reusing another spec's identical
+feature/hyperparameter bundle.
+
+Saved specs can also carry `prior_season_discount`, which multiplies training weights for rows from earlier
+seasons. This is intended for early-season experiments where the previous year's starts may still fall inside
+the recency windows but should count less than same-season starts.
 
 Current retained H2O experiment:
 
@@ -198,6 +221,26 @@ Current default hyperparameters:
 - min_samples_leaf: `10`
 - l2_regularization: `0.0`
 
+### Recency-decay ATS sweeps
+
+The repo now includes [scripts/evaluate_recency_decay_models.py](/Users/maxxe/VSCode/Projects/k-machine/scripts/evaluate_recency_decay_models.py)
+for "same model, different recency weighting" experiments.
+
+- it clones a base spec, by default [feature_specs/active.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/active.json),
+  into decay-only saved-spec challengers such as `active-recency-60d`
+- it keeps features, model family, hyperparameters, and training window fixed while changing only
+  `decay_constant_days`
+- it can also sweep `prior_season_discount` to penalize earlier-season rows more aggressively than the default
+  `1.0` multiplier
+- it trains and saves those challenger artifacts locally, then grades them with the same leaderboard ATS path
+  against a season-filtered slice of the selected-line database
+- it writes a JSON report under `outputs/recency_decay_reports/`
+- by default it tests `60d`, `75d`, `105d`, and `120d` against the current local active baseline
+- the script defaults `walk_forward_splits` to `0` so the sweep stays focused on artifact creation plus
+  leaderboard-style ATS comparison instead of expensive cross-validation
+- the script also supports `--fit-only` so larger ATS-only sweeps can skip holdout/walk-forward evaluation and
+  fit the final weighted artifact directly on the full local starter table
+
 ### UI
 
 The local Flask app currently includes:
@@ -234,9 +277,14 @@ The local Flask app currently includes:
   - saved consensus cards now include threshold records for shared edges of `0.1+`, `0.5+`, `1+`, `2+`, and `4+`
   - leaderboard consensus selections now persist in session-backed page state instead of appearing in the URL as query parameters
   - leaderboard navigation now grades only already-trained spec artifacts instead of trying to retrain every saved spec during page load
-  - leaderboard loads now prefer settled archive predictions for grading only when that archived prediction used a projected or confirmed lineup, and otherwise recompute the matchup for the current spec
+  - leaderboard page loads now auto-grade every trained saved spec artifact again, while still avoiding archive resettlement on normal renders
+  - the line database, consensus pane, and saved-spec result windows are collapsible so the page stays navigable as the saved-model list grows
+  - leaderboard page loads no longer resettle the full prediction archive before grading; archive rows are now used only as cached prediction inputs, while result settlement remains an explicit archive and sync workflow
+  - leaderboard loads now prefer settled archive predictions for grading only when that archived prediction used a projected or confirmed lineup
+  - normal leaderboard renders no longer backfill missing saved-line predictions inline, which avoids recomputing thousands of historical spec-matchup projections during a plain page visit
   - leaderboard page opens now use the current in-memory runtime snapshot instead of forcing a full runtime refresh on every visit
   - the leaderboard line-database panel now includes a `Sync Unsettled Results` action that reruns settlement checks for every pending saved matchup and reports how many new results were found
+  - leaderboard sync now also backfills any missing archived predictions for saved historical lines by replaying the matchup with the information available before first pitch, using `cutoff_date = game_date - 1 day`
   - leaderboard sync now forces a fresh corpus rebuild when needed, so March 26, 2026-style “yesterday is final but still unsettled” gaps do not stay stuck behind stale current-month Statcast cache metadata
   - ATS settlement resolves pitcher-name format differences between saved line feeds and starter-table rows, including API-style `Last, First` storage
 - custom slate requests now fall back to an existing saved artifact when a selected spec cannot be refreshed for the current training window, instead of failing the whole run
@@ -344,7 +392,7 @@ Important limitation:
 
 - The system still does not ship with a historical strikeout-line archive.
 - ATS coverage for older games still depends on imported or previously saved historical lines.
-- The current local line stores are empty, so the new calibration and EV summary fields will stay unpopulated until strikeout lines are imported or harvested.
+- calibration, EV, and ATS summaries are only as complete as the locally saved selected-line store.
 
 ## Codebase Layout
 
@@ -358,6 +406,8 @@ Important limitation:
   - model training and metric generation
 - `src/k_machine/predict/`
   - model loading and matchup prediction
+- `src/k_machine/weather/`
+  - schedule, venue, and hourly weather resolution plus local weather caching
 - `src/k_machine/backtest/`
   - historical replay services and report bundle generation
 - `src/k_machine/archive/`
@@ -703,9 +753,10 @@ python scripts/pull_strikeout_lines.py --start-date 2024-03-30 --end-date 2025-0
 - HistGB Poisson:
   - `models/baseline_hgb.joblib`
   - [models/baseline_hgb.metadata.json](/Users/maxxe/VSCode/Projects/k-machine/models/baseline_hgb.metadata.json)
-  - the promoted default now uses a 70-feature HistGB mix with the richer opponent windows from phase 1 but without the pitcher-vs-opponent package, posting `MAE 1.8076`, `RMSE 2.2842`, and `R^2 0.1495` on the current holdout
+  - the promoted default now uses a 70-feature HistGB mix with the richer opponent windows from phase 1 but without the pitcher-vs-opponent package, posting `MAE 1.8036`, `RMSE 2.2584`, and `R^2 0.1503` on the current saved holdout artifact through `2026-04-06`
   - the retained step-8A handedness candidate is [feature_specs/opening-day-hgb-tuned.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/opening-day-hgb-tuned.json), which won the all-model holdout sweep but stayed unpromoted after losing the recent live-like backtest window to the active spec
   - the step-13 workload/leash candidates were evaluated but not retained as saved specs because the best variant still regressed to `MAE 1.8108 / RMSE 2.2871+` on the main holdout
+  - the weather challenger is [feature_specs/weather-active-hgb.json](/Users/maxxe/VSCode/Projects/k-machine/feature_specs/weather-active-hgb.json); a direct settled-row 2026-03-25 through 2026-04-06 evaluation against saved lines did not improve ATS versus the active model (`61.65%` vs `68.10%`, 279 graded bets each), so it remains an experiment rather than a promotion candidate
 - Extra Trees:
   - `models/extra_trees.joblib`
   - [models/extra_trees.metadata.json](/Users/maxxe/VSCode/Projects/k-machine/models/extra_trees.metadata.json)
@@ -724,7 +775,7 @@ python scripts/pull_strikeout_lines.py --start-date 2024-03-30 --end-date 2025-0
 - ATS metrics remain sparse until historical line coverage improves
 - the archive review page is now built, but richer streak analysis and deeper leaderboard drill-downs are still future work
 - deeper projected-lineup feed integration is still future work beyond manual imports and confirmed MLB boxscore lineups
-- weather, park, and umpire context are still future work
+- park and umpire context are still future work
 
 ## Recommended Next Use
 

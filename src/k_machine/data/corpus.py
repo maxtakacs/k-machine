@@ -18,6 +18,7 @@ from k_machine.config import (
     STARTER_TABLE_PATH,
 )
 from k_machine.features.opponent import augment_opponent_features
+from k_machine.weather.service import augment_historical_weather_features
 
 
 CACHE_DIR = ROOT / ".pybaseball" / "cache"
@@ -586,7 +587,7 @@ def build_start_table(pitches: pd.DataFrame) -> pd.DataFrame:
 
 def build_training_corpus(start_date: str, end_date: str) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, object]]:
     pitches = fetch_statcast_corpus(start_date, end_date)
-    starts = build_start_table(pitches)
+    starts = augment_historical_weather_features(build_start_table(pitches))
     metadata: dict[str, object] = {
         "requested_start_date": start_date,
         "requested_end_date": end_date,

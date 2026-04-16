@@ -10,6 +10,7 @@ from k_machine.config import (
     BASELINE_FEATURES,
     DEFAULT_MODEL_TYPE,
     LINEUP_MATCHUP_FEATURES,
+    WEATHER_FEATURES,
     model_artifact_strategy,
     model_runtime_backend,
 )
@@ -27,6 +28,7 @@ from k_machine.models.h2o_backend import (
 )
 from k_machine.models.training import predict_with_model
 from k_machine.odds.market import build_common_line_probabilities
+from k_machine.weather.service import build_matchup_weather_context
 
 
 def load_model_bundle(model_path: Path, metadata_path: Path) -> tuple[object, dict]:
@@ -49,9 +51,8 @@ def load_model_bundle(model_path: Path, metadata_path: Path) -> tuple[object, di
     return model, metadata
 
 
-def predict_matchup(
+def prepare_matchup_prediction_inputs(
     starts: pd.DataFrame,
-    model: object,
     metadata: dict,
     pitcher: str,
     opponent_team: str,
@@ -66,6 +67,7 @@ def predict_matchup(
     resolved_matchup_date = pd.to_datetime(matchup_date or cutoff_date).normalize()
     expected_features = metadata.get("features", BASELINE_FEATURES)
     lineup_features_selected = any(feature in LINEUP_MATCHUP_FEATURES for feature in expected_features)
+    weather_features_selected = any(feature in WEATHER_FEATURES for feature in expected_features)
     history = starts[
         (starts["player_name"] == resolved_pitcher)
         & (pd.to_datetime(starts["game_date"]) < pd.to_datetime(cutoff_date))
@@ -90,6 +92,16 @@ def predict_matchup(
         resolved_lineup_context = build_fallback_lineup_context("Lineup context was not requested for this spec.")
 
     lineup_overrides = resolved_lineup_context.overrides if resolved_lineup_context.available else None
+    weather_context = (
+        build_matchup_weather_context(
+            pitcher_team=resolved_pitcher_team or "",
+            opponent_team=opponent_team,
+            game_date=resolved_matchup_date,
+            home_start=bool(home_start),
+        )
+        if weather_features_selected and resolved_pitcher_team is not None
+        else None
+    )
     feature_row = build_prediction_feature_row(
         starts=starts,
         pitcher=resolved_pitcher,
@@ -98,8 +110,54 @@ def predict_matchup(
         home_start=home_start,
         pitcher_hand=pitcher_hand,
         lineup_matchup_overrides=lineup_overrides,
+        weather_matchup_overrides=(weather_context.feature_values if weather_context is not None else None),
     )
     feature_row = feature_row.loc[:, expected_features]
+    lineup_values = lineup_feature_values(feature_row.to_dict(orient="records")[0])
+    weather_values = {
+        feature_name: float(feature_row.iloc[0][feature_name])
+        for feature_name in WEATHER_FEATURES
+        if feature_name in feature_row.columns and pd.notna(feature_row.iloc[0][feature_name])
+    }
+    return {
+        "resolved_pitcher": resolved_pitcher,
+        "resolved_pitcher_team": resolved_pitcher_team,
+        "resolved_matchup_date": resolved_matchup_date,
+        "feature_row": feature_row,
+        "lineup_context": resolved_lineup_context,
+        "lineup_values": lineup_values,
+        "weather_context": weather_context,
+        "weather_values": weather_values,
+    }
+
+
+def predict_matchup(
+    starts: pd.DataFrame,
+    model: object,
+    metadata: dict,
+    pitcher: str,
+    opponent_team: str,
+    cutoff_date: pd.Timestamp,
+    home_start: int,
+    matchup_date: pd.Timestamp | None = None,
+    pitcher_team: str | None = None,
+    pitcher_hand: str | None = None,
+    lineup_context: LineupContext | None = None,
+    prepared_inputs: dict | None = None,
+) -> dict:
+    prepared = prepared_inputs or prepare_matchup_prediction_inputs(
+        starts=starts,
+        metadata=metadata,
+        pitcher=pitcher,
+        opponent_team=opponent_team,
+        cutoff_date=cutoff_date,
+        home_start=home_start,
+        matchup_date=matchup_date,
+        pitcher_team=pitcher_team,
+        pitcher_hand=pitcher_hand,
+        lineup_context=lineup_context,
+    )
+    feature_row = prepared["feature_row"]
     prediction = float(
         predict_with_model(
             model=model,
@@ -107,7 +165,13 @@ def predict_matchup(
             features=feature_row,
         )[0]
     )
-    lineup_values = lineup_feature_values(feature_row.to_dict(orient="records")[0])
+    resolved_pitcher = str(prepared["resolved_pitcher"])
+    resolved_pitcher_team = prepared["resolved_pitcher_team"]
+    resolved_matchup_date = prepared["resolved_matchup_date"]
+    resolved_lineup_context = prepared["lineup_context"]
+    lineup_values = dict(prepared["lineup_values"])
+    weather_context = prepared["weather_context"]
+    weather_values = dict(prepared["weather_values"])
     return {
         "pitcher": resolved_pitcher,
         "pitcher_team": resolved_pitcher_team,
@@ -133,6 +197,20 @@ def predict_matchup(
             "used_lineup_features": bool(lineup_values),
             "lineup_feature_count": len(lineup_values),
             "lineup_feature_values": lineup_values,
+        },
+        "weather": {
+            "available": bool(weather_context.available) if weather_context is not None else False,
+            "source": (weather_context.source if weather_context is not None else "not_requested"),
+            "message": (
+                weather_context.message
+                if weather_context is not None
+                else "Weather context was not requested for this spec."
+            ),
+            "scheduled_start": (weather_context.scheduled_start if weather_context is not None else None),
+            "venue_name": (weather_context.venue_name if weather_context is not None else None),
+            "roof_type": (weather_context.roof_type if weather_context is not None else None),
+            "weather_feature_count": len(weather_values),
+            "weather_feature_values": weather_values,
         },
         "model_metrics": metadata.get("metrics", {}),
     }

@@ -10,6 +10,7 @@ from k_machine.config import (
     BASELINE_TARGET,
     FEATURE_CATALOG,
     LINEUP_MATCHUP_FEATURES,
+    WEATHER_FEATURES,
 )
 from k_machine.features.opponent import augment_opponent_features, build_opponent_feature_snapshot
 
@@ -27,9 +28,16 @@ def recency_sample_weights(
     dates: pd.Series,
     cutoff_date: pd.Timestamp,
     decay_constant_days: float,
+    prior_season_discount: float = 1.0,
 ) -> np.ndarray:
-    age_in_days = (cutoff_date - pd.to_datetime(dates)).dt.days.clip(lower=0)
-    return np.exp(-age_in_days / decay_constant_days).to_numpy(dtype=float)
+    normalized_dates = pd.to_datetime(dates)
+    normalized_cutoff = pd.to_datetime(cutoff_date)
+    age_in_days = (normalized_cutoff - normalized_dates).dt.days.clip(lower=0)
+    weights = np.exp(-age_in_days / decay_constant_days).to_numpy(dtype=float)
+    if float(prior_season_discount) != 1.0:
+        prior_season_mask = normalized_dates.dt.year.to_numpy(dtype=int) < int(normalized_cutoff.year)
+        weights = np.where(prior_season_mask, weights * float(prior_season_discount), weights)
+    return weights
 
 
 def _mean_if_enough(series: pd.Series, min_count: int) -> float:
@@ -386,6 +394,13 @@ def augment_baseline_features(starts: pd.DataFrame) -> pd.DataFrame:
     for feature_name in LINEUP_MATCHUP_FEATURES:
         if feature_name not in frame.columns:
             frame[feature_name] = np.nan
+    if any(feature_name not in frame.columns for feature_name in WEATHER_FEATURES):
+        from k_machine.weather.service import augment_historical_weather_features
+
+        frame = augment_historical_weather_features(frame)
+    for feature_name in WEATHER_FEATURES:
+        if feature_name not in frame.columns:
+            frame[feature_name] = np.nan
     return _apply_handedness_matchup_frame(frame)
 
 
@@ -402,6 +417,19 @@ def _apply_lineup_overrides(
             row[feature_name] = float(lineup_matchup_overrides[feature_name])
 
 
+def _apply_weather_overrides(
+    row: dict[str, float | int],
+    weather_matchup_overrides: dict[str, float] | None,
+) -> None:
+    for feature_name in WEATHER_FEATURES:
+        row.setdefault(feature_name, np.nan)
+    if not weather_matchup_overrides:
+        return
+    for feature_name in WEATHER_FEATURES:
+        if feature_name in weather_matchup_overrides:
+            row[feature_name] = float(weather_matchup_overrides[feature_name])
+
+
 def build_prediction_feature_row(
     starts: pd.DataFrame,
     pitcher: str,
@@ -410,6 +438,7 @@ def build_prediction_feature_row(
     home_start: int,
     pitcher_hand: str | None = None,
     lineup_matchup_overrides: dict[str, float] | None = None,
+    weather_matchup_overrides: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     normalized_team = _match_team(opponent_team, starts["batting_team"])
     resolved_pitcher = resolve_pitcher_name(starts, pitcher)
@@ -445,6 +474,7 @@ def build_prediction_feature_row(
             )
         )
         _apply_lineup_overrides(row, lineup_matchup_overrides)
+        _apply_weather_overrides(row, weather_matchup_overrides)
         _apply_handedness_matchup_row(row)
         return pd.DataFrame([row])
 
@@ -539,5 +569,6 @@ def build_prediction_feature_row(
         )
     )
     _apply_lineup_overrides(row, lineup_matchup_overrides)
+    _apply_weather_overrides(row, weather_matchup_overrides)
     _apply_handedness_matchup_row(row)
     return pd.DataFrame([row])

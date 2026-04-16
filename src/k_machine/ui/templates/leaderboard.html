@@ -67,16 +67,20 @@
     </section>
     {% endif %}
 
-    <div class="panel-block no-divider">
-      <div class="block-header">
-        <div>
-          <p class="eyebrow">Line Database</p>
-          <h2>Line database.</h2>
-        </div>
-        <div class="leaderboard-block-actions">
+    <details class="panel-block leaderboard-section is-collapsible no-divider" open>
+      <summary class="leaderboard-section-summary">
+        <div class="block-header">
+          <div>
+            <p class="eyebrow">Line Database</p>
+            <h2>Line database.</h2>
+          </div>
           <p class="block-copy">
             Stored quotes and selected lines used for ATS grading.
           </p>
+        </div>
+      </summary>
+      <div class="leaderboard-section-body">
+        <div class="leaderboard-block-actions leaderboard-block-actions-inline">
           <form class="leaderboard-sync-form" method="post" action="{{ url_for('leaderboard_sync') }}">
             <button
               class="secondary-button"
@@ -87,44 +91,46 @@
             </button>
           </form>
         </div>
-      </div>
-
-      {% if leaderboard_result %}
-      <div class="summary-grid leaderboard-summary-grid">
-        <article>
-          <p class="summary-label">History Quotes</p>
-          <strong class="summary-number">{{ leaderboard_result.line_database.history_quotes }}</strong>
-          <p>All saved provider or imported quote snapshots.</p>
-        </article>
-        <article>
-          <p class="summary-label">Selected Lines</p>
-          <strong class="summary-number">{{ leaderboard_result.line_database.selected_lines }}</strong>
-          <p>Permanent matchup-level line records used for ATS grading.</p>
-        </article>
-        <article>
-          <p class="summary-label">Settled Matchups</p>
-          <strong class="summary-number">{{ leaderboard_result.line_database.settled_matchups }}</strong>
-          <p>Saved lines with actual strikeout results found in the local starter table.</p>
-        </article>
-        <article>
-          <p class="summary-label">Unsettled Matchups</p>
-          <strong class="summary-number">{{ leaderboard_result.line_database.unsettled_matchups }}</strong>
-          <p>Saved lines waiting for final result rows in the local data.</p>
-        </article>
-      </div>
-      {% endif %}
-    </div>
-
-    <div class="panel-block">
-      <div class="block-header">
-        <div>
-          <p class="eyebrow">Custom Grouping</p>
-          <h2>Consensus ATS pane.</h2>
+        {% if leaderboard_result %}
+        <div class="summary-grid leaderboard-summary-grid">
+          <article>
+            <p class="summary-label">History Quotes</p>
+            <strong class="summary-number">{{ leaderboard_result.line_database.history_quotes }}</strong>
+            <p>All saved provider or imported quote snapshots.</p>
+          </article>
+          <article>
+            <p class="summary-label">Selected Lines</p>
+            <strong class="summary-number">{{ leaderboard_result.line_database.selected_lines }}</strong>
+            <p>Permanent matchup-level line records used for ATS grading.</p>
+          </article>
+          <article>
+            <p class="summary-label">Settled Matchups</p>
+            <strong class="summary-number">{{ leaderboard_result.line_database.settled_matchups }}</strong>
+            <p>Saved lines with actual strikeout results found in the local starter table.</p>
+          </article>
+          <article>
+            <p class="summary-label">Unsettled Matchups</p>
+            <strong class="summary-number">{{ leaderboard_result.line_database.unsettled_matchups }}</strong>
+            <p>Saved lines waiting for final result rows in the local data.</p>
+          </article>
         </div>
-        <p class="block-copy">
-          Pick two or more saved specs and grade only the matchups where every selected model lands on the same non-push side of the saved line.
-        </p>
+        {% endif %}
       </div>
+    </details>
+
+    <details class="panel-block leaderboard-section is-collapsible" open>
+      <summary class="leaderboard-section-summary">
+        <div class="block-header">
+          <div>
+            <p class="eyebrow">Custom Grouping</p>
+            <h2>Consensus ATS pane.</h2>
+          </div>
+          <p class="block-copy">
+            Pick two or more saved specs and grade only the matchups where every selected model lands on the same non-push side of the saved line.
+          </p>
+        </div>
+      </summary>
+      <div class="leaderboard-section-body">
 
       {% set trained_specs = saved_specs | selectattr('has_trained_model') | list %}
       <form class="leaderboard-consensus-form" method="post" action="{{ url_for('leaderboard_consensus_select') }}">
@@ -324,18 +330,22 @@
         <p>The selected models do not currently share any settled non-push ATS calls on the same saved lines.</p>
       </section>
       {% endif %}
-    </div>
-
-    <div class="panel-block">
-      <div class="block-header">
-        <div>
-          <p class="eyebrow">Saved Spec Windows</p>
-          <h2>ATS results.</h2>
-        </div>
-        <p class="block-copy">
-          Ranked by graded ATS performance across the stored windows.
-        </p>
       </div>
+    </details>
+
+    <details class="panel-block leaderboard-section is-collapsible" open>
+      <summary class="leaderboard-section-summary">
+        <div class="block-header">
+          <div>
+            <p class="eyebrow">Saved Spec Windows</p>
+            <h2>ATS results.</h2>
+          </div>
+          <p class="block-copy">
+            Ranked by graded ATS performance across the stored windows.
+          </p>
+        </div>
+      </summary>
+      <div class="leaderboard-section-body">
 
       {% if not saved_specs %}
       <section class="message warning compact-message">
@@ -375,90 +385,95 @@
       {% else %}
       <div class="leaderboard-window-grid">
         {% for window in leaderboard_result.windows %}
-        <section class="leaderboard-window">
-          <div class="block-header leaderboard-window-header">
-            <div>
-              <p class="eyebrow">{{ window.label }}</p>
-              <h2>{{ window.label }} ATS performance.</h2>
+        <details class="leaderboard-window leaderboard-window-panel{% if loop.first %} is-primary-open{% endif %}" {% if loop.first %}open{% endif %}>
+          <summary class="leaderboard-window-summary">
+            <div class="block-header leaderboard-window-header">
+              <div>
+                <p class="eyebrow">{{ window.label }}</p>
+                <h2>{{ window.label }} ATS performance.</h2>
+              </div>
+              <p class="leaderboard-window-copy">{{ window.rows|length }} saved specs ranked by graded ATS win rate.</p>
             </div>
-            <p class="leaderboard-window-copy">{{ window.rows|length }} saved specs ranked by graded ATS win rate.</p>
-          </div>
+          </summary>
 
-          <div class="leaderboard-card-grid">
-            {% for row in window.rows %}
-            <article class="leaderboard-card">
-              <div class="leaderboard-card-header">
-                <div>
-                  <p class="summary-label">Rank {{ loop.index }}</p>
-                  <h3>{{ row.spec_name }}</h3>
-                  <p class="table-subtext">{{ row.model_label }} · {{ row.sample_size }} settled matchups</p>
+          <div class="leaderboard-window-body">
+            <div class="leaderboard-card-grid">
+              {% for row in window.rows %}
+              <article class="leaderboard-card">
+                <div class="leaderboard-card-header">
+                  <div>
+                    <p class="summary-label">Rank {{ loop.index }}</p>
+                    <h3>{{ row.spec_name }}</h3>
+                    <p class="table-subtext">{{ row.model_label }} · {{ row.sample_size }} settled matchups</p>
+                  </div>
+                  <div class="leaderboard-card-badge">
+                    {{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }}
+                  </div>
                 </div>
-                <div class="leaderboard-card-badge">
-                  {{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }}
-                </div>
-              </div>
 
-              <div class="leaderboard-card-stats">
-                <div>
-                  <span class="summary-label">Record</span>
-                  <strong>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</strong>
+                <div class="leaderboard-card-stats">
+                  <div>
+                    <span class="summary-label">Record</span>
+                    <strong>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</strong>
+                  </div>
+                  <div>
+                    <span class="summary-label">Graded</span>
+                    <strong>{{ row.graded }}</strong>
+                  </div>
+                  <div>
+                    <span class="summary-label">Avg Edge</span>
+                    <strong>{{ "%+.2f"|format(row.avg_edge) if row.avg_edge is not none else "n/a" }}</strong>
+                  </div>
+                  <div>
+                    <span class="summary-label">Avg |Edge|</span>
+                    <strong>{{ "%.2f"|format(row.avg_abs_edge) if row.avg_abs_edge is not none else "n/a" }}</strong>
+                  </div>
                 </div>
-                <div>
-                  <span class="summary-label">Graded</span>
-                  <strong>{{ row.graded }}</strong>
-                </div>
-                <div>
-                  <span class="summary-label">Avg Edge</span>
-                  <strong>{{ "%+.2f"|format(row.avg_edge) if row.avg_edge is not none else "n/a" }}</strong>
-                </div>
-                <div>
-                  <span class="summary-label">Avg |Edge|</span>
-                  <strong>{{ "%.2f"|format(row.avg_abs_edge) if row.avg_abs_edge is not none else "n/a" }}</strong>
-                </div>
-              </div>
 
-              <div class="leaderboard-card-meta">
-                <span>Last game: {{ row.last_game_date or "n/a" }}</span>
-                <span>Prediction errors: {{ row.prediction_errors }}</span>
-              </div>
+                <div class="leaderboard-card-meta">
+                  <span>Last game: {{ row.last_game_date or "n/a" }}</span>
+                  <span>Prediction errors: {{ row.prediction_errors }}</span>
+                </div>
 
-              <div class="leaderboard-bucket-grid">
-                {% for bucket_label in leaderboard_result.bucket_labels %}
-                {% set bucket = row.buckets[bucket_label] %}
-                <article class="leaderboard-bucket{% if bucket.eligible %} has-data{% endif %}">
-                  <span class="summary-label">{{ bucket_label }}</span>
-                  <strong>{{ bucket.wins }}-{{ bucket.losses }}-{{ bucket.pushes }}</strong>
-                  <p>{{ "%.1f%%"|format(bucket.win_rate * 100) if bucket.win_rate is not none else "n/a" }} · {{ bucket.eligible }} eligible</p>
-                </article>
-                {% endfor %}
-              </div>
-
-              {% if row.book_rows %}
-              <details class="book-breakdown leaderboard-book-breakdown">
-                <summary>Per-book ATS</summary>
-                <div class="leaderboard-book-grid">
-                  {% for book in row.book_rows %}
-                  <article class="leaderboard-book-card">
-                    <p class="summary-label">{{ book.bookmaker_title }}</p>
-                    <strong>{{ "%.1f%%"|format(book.win_rate * 100) if book.win_rate is not none else "n/a" }}</strong>
-                    <p>{{ book.wins }}-{{ book.losses }}-{{ book.pushes }} · {{ book.sample_size }} matchups</p>
-                    <p class="table-subtext">
-                      Avg edge {{ "%+.2f"|format(book.avg_edge) if book.avg_edge is not none else "n/a" }}
-                      · Last game {{ book.last_game_date or "n/a" }}
-                    </p>
+                <div class="leaderboard-bucket-grid">
+                  {% for bucket_label in leaderboard_result.bucket_labels %}
+                  {% set bucket = row.buckets[bucket_label] %}
+                  <article class="leaderboard-bucket{% if bucket.eligible %} has-data{% endif %}">
+                    <span class="summary-label">{{ bucket_label }}</span>
+                    <strong>{{ bucket.wins }}-{{ bucket.losses }}-{{ bucket.pushes }}</strong>
+                    <p>{{ "%.1f%%"|format(bucket.win_rate * 100) if bucket.win_rate is not none else "n/a" }} · {{ bucket.eligible }} eligible</p>
                   </article>
                   {% endfor %}
                 </div>
-              </details>
-              {% endif %}
-            </article>
-            {% endfor %}
+
+                {% if row.book_rows %}
+                <details class="book-breakdown leaderboard-book-breakdown">
+                  <summary>Per-book ATS</summary>
+                  <div class="leaderboard-book-grid">
+                    {% for book in row.book_rows %}
+                    <article class="leaderboard-book-card">
+                      <p class="summary-label">{{ book.bookmaker_title }}</p>
+                      <strong>{{ "%.1f%%"|format(book.win_rate * 100) if book.win_rate is not none else "n/a" }}</strong>
+                      <p>{{ book.wins }}-{{ book.losses }}-{{ book.pushes }} · {{ book.sample_size }} matchups</p>
+                      <p class="table-subtext">
+                        Avg edge {{ "%+.2f"|format(book.avg_edge) if book.avg_edge is not none else "n/a" }}
+                        · Last game {{ book.last_game_date or "n/a" }}
+                      </p>
+                    </article>
+                    {% endfor %}
+                  </div>
+                </details>
+                {% endif %}
+              </article>
+              {% endfor %}
+            </div>
           </div>
-        </section>
+        </details>
         {% endfor %}
       </div>
       {% endif %}
-    </div>
+      </div>
+    </details>
   </section>
 </main>
 {% endblock %}

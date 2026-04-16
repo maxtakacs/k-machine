@@ -94,10 +94,18 @@ def _ensure_model_current(
     selected_features: list[str],
     training_window: str,
     model_params: dict[str, object],
+    decay_constant_days: float,
+    prior_season_discount: float,
 ) -> tuple[object, dict, bool, bool, str]:
     model_path, metadata_path = spec_model_artifact_paths(spec_name, model_type)
     source_max_date = starts["game_date"].max().strftime("%Y-%m-%d")
     model_metadata = _load_json(metadata_path)
+    metadata_decay_constant_days = float(
+        (model_metadata or {}).get("metrics", {}).get("decay_constant_days", 90.0)
+    )
+    metadata_prior_season_discount = float(
+        (model_metadata or {}).get("metrics", {}).get("prior_season_discount", 1.0)
+    )
     model_is_current = (
         model_path.exists()
         and model_metadata is not None
@@ -107,6 +115,8 @@ def _ensure_model_current(
         and model_metadata.get("training_window") == training_window
         and model_metadata.get("model_type", model_type) == model_type
         and model_metadata.get("model_params", {}) == model_params
+        and metadata_decay_constant_days == float(decay_constant_days)
+        and metadata_prior_season_discount == float(prior_season_discount)
         and "ats" in model_metadata.get("metrics", {})
     )
 
@@ -114,7 +124,8 @@ def _ensure_model_current(
         model, metadata = load_model_bundle(model_path, metadata_path)
         return model, metadata, False, False, (
             f"{model_type} is already current through {source_max_date} "
-            f"with training window '{training_window}'."
+            f"with training window '{training_window}', decay {float(decay_constant_days):g}d, "
+            f"and prior-season discount {float(prior_season_discount):g}."
         )
 
     try:
@@ -122,6 +133,8 @@ def _ensure_model_current(
             starts=starts,
             selected_features=selected_features,
             training_cutoff=starts["game_date"].max(),
+            decay_constant_days=decay_constant_days,
+            prior_season_discount=prior_season_discount,
             training_window=training_window,
             model_type=model_type,
             model_params=model_params,
@@ -134,7 +147,8 @@ def _ensure_model_current(
         previous_source_max_date = str(metadata.get("metrics", {}).get("source_max_date") or "unknown date")
         return model, metadata, False, True, (
             f"Kept existing spec '{spec_name}' ({model_type}) trained through {previous_source_max_date} "
-            f"because retraining through {source_max_date} failed: {exc}"
+            f"because retraining through {source_max_date} with decay {float(decay_constant_days):g}d "
+            f"and prior-season discount {float(prior_season_discount):g} failed: {exc}"
         )
 
     save_trained_model(
@@ -159,7 +173,9 @@ def _ensure_model_current(
         "artifact_strategy": model_artifact_strategy(model_type),
     }
     return trained_model, metadata, True, False, (
-        f"Retrained spec '{spec_name}' ({model_type}) through {source_max_date} using the '{training_window}' training window."
+        f"Retrained spec '{spec_name}' ({model_type}) through {source_max_date} "
+        f"using the '{training_window}' training window, decay {float(decay_constant_days):g}d, "
+        f"and prior-season discount {float(prior_season_discount):g}."
     )
 
 
@@ -197,6 +213,8 @@ def ensure_runtime_current(
         training_window = normalize_training_window(spec.get("training_window", DEFAULT_TRAINING_WINDOW))
         model_type = normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE))
         model_params = normalize_model_params(model_type, spec.get("model_params", {}))
+        decay_constant_days = float(spec.get("decay_constant_days", 90.0))
+        prior_season_discount = float(spec.get("prior_season_discount", 1.0))
         model, metadata, updated, fallback_used, message = _ensure_model_current(
             starts=starts,
             spec_name=spec_name,
@@ -204,6 +222,8 @@ def ensure_runtime_current(
             selected_features=selected_features,
             training_window=training_window,
             model_params=model_params,
+            decay_constant_days=decay_constant_days,
+            prior_season_discount=prior_season_discount,
         )
         model_bundles[spec_name] = (model, metadata)
         model_updates[spec_name] = updated

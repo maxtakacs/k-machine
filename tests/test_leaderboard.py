@@ -182,6 +182,103 @@ class LeaderboardBookBreakdownTests(unittest.TestCase):
         all_time_row = result["windows"][0]["rows"][0]
         self.assertEqual(all_time_row["wins"], 1)
 
+    def test_build_ats_leaderboard_reuses_prepared_matchup_inputs_for_shared_feature_sets(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 7.0,
+                "bookmakers": [],
+            }
+        ]
+        prepared_inputs = {"feature_row": "prepared"}
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch(
+                "k_machine.odds.leaderboard.prepare_matchup_prediction_inputs",
+                return_value=prepared_inputs,
+            ) as prepare_mock,
+            patch(
+                "k_machine.odds.leaderboard.predict_matchup",
+                side_effect=[
+                    {"predicted_strikeouts": 7.2},
+                    {"predicted_strikeouts": 7.4},
+                ],
+            ) as predict_mock,
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={
+                    "spec_a": (object(), {"model_type": "hist_gradient_boosting_poisson", "features": ["foo", "bar"]}),
+                    "spec_b": (object(), {"model_type": "hist_gradient_boosting_poisson", "features": ["foo", "bar"]}),
+                },
+                spec_names=["spec_a", "spec_b"],
+            )
+
+        prepare_mock.assert_called_once()
+        self.assertEqual(predict_mock.call_count, 2)
+        for call in predict_mock.call_args_list:
+            self.assertIs(call.kwargs["prepared_inputs"], prepared_inputs)
+        rows = {row["spec_name"]: row for row in result["windows"][0]["rows"]}
+        self.assertEqual(rows["spec_a"]["wins"], 1)
+        self.assertEqual(rows["spec_b"]["wins"], 1)
+
+    def test_build_ats_leaderboard_skips_missing_predictions_when_recompute_disabled(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 7.0,
+                "bookmakers": [],
+            }
+        ]
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup") as predict_mock,
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={"active": (object(), {"model_type": "hist_gradient_boosting_poisson"})},
+                spec_names=["active"],
+                archive_rows=[],
+                recompute_missing_predictions=False,
+            )
+
+        predict_mock.assert_not_called()
+        all_time_row = result["windows"][0]["rows"][0]
+        self.assertEqual(all_time_row["sample_size"], 0)
+        self.assertEqual(all_time_row["prediction_errors"], 1)
+
     def test_summarize_ats_line_database_counts_settled_and_unsettled_matchups(self) -> None:
         starts = pd.DataFrame(
             [

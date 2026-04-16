@@ -19,6 +19,7 @@ from k_machine.odds.service import (
     normalize_pitcher_key,
     normalize_team_code,
 )
+from k_machine.predict.service import predict_matchup, prepare_matchup_prediction_inputs
 
 
 WINDOW_DEFINITIONS = [
@@ -128,6 +129,31 @@ def _line_matchup_map(selected_lines: list[dict] | None = None) -> dict[str, dic
         ): line
         for line in lines
     }
+
+
+def _archive_rows_by_spec_matchup(rows: Sequence[dict]) -> dict[tuple[str, str], dict]:
+    latest_rows: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        spec_name = str(row.get("spec_name") or "").strip()
+        if not spec_name:
+            continue
+        lineup = row.get("lineup") or {}
+        lineup_status = str(lineup.get("status") or "").strip().lower()
+        if lineup_status not in {"projected", "confirmed"}:
+            continue
+        if row.get("predicted_strikeouts") is None:
+            continue
+        matchup_id = str(row.get("matchup_id") or "").strip() or _matchup_id(
+            str(row.get("game_date", "")),
+            str(row.get("pitcher", "")),
+            str(row.get("opponent_team", "")),
+            bool(row.get("home_start")),
+        )
+        row_key = (matchup_id, spec_name)
+        existing = latest_rows.get(row_key)
+        if existing is None or str(row.get("requested_at", "")) >= str(existing.get("requested_at", "")):
+            latest_rows[row_key] = row
+    return latest_rows
 
 
 def _line_snapshot(line_comparison: dict | None) -> dict | None:
@@ -379,6 +405,134 @@ def build_slate_prediction_archive_rows(
                 )
             )
     return rows
+
+
+def backfill_prediction_archive_rows_for_lines(
+    *,
+    starts: pd.DataFrame,
+    model_bundles: dict[str, tuple[object, dict]],
+    spec_names: Sequence[str],
+    selected_lines: Sequence[dict] | None = None,
+    rows: Sequence[dict] | None = None,
+    requested_at: pd.Timestamp | None = None,
+) -> tuple[list[dict], dict[str, int]]:
+    available_rows = list(rows) if rows is not None else load_prediction_archive()
+    available_lines = list(selected_lines) if selected_lines is not None else load_selected_lines()
+    archive_rows = _archive_rows_by_spec_matchup(available_rows)
+    prepared_prediction_inputs_cache: dict[tuple, dict | None] = {}
+    timestamp = _archive_timestamp(requested_at)
+    request_id = f"leaderboard_{timestamp.strftime('%Y%m%dT%H%M%S%fZ')}_{uuid4().hex[:8]}"
+    new_rows: list[dict] = []
+    counts = {
+        "eligible_matchups": 0,
+        "created_rows": 0,
+        "reused_rows": 0,
+        "prediction_errors": 0,
+    }
+
+    for line in available_lines:
+        game_date = normalize_game_day(pd.to_datetime(line["game_date"]))
+        actual_strikeouts = lookup_actual_strikeouts(
+            starts=starts,
+            pitcher=str(line["pitcher"]),
+            opponent_team=str(line["opponent_team"]),
+            game_date=game_date,
+            home_start=bool(line["home_start"]),
+        )
+        if actual_strikeouts is None:
+            continue
+        counts["eligible_matchups"] += 1
+        matchup_id = _matchup_id(
+            str(line["game_date"]),
+            str(line["pitcher"]),
+            str(line["opponent_team"]),
+            bool(line["home_start"]),
+        )
+        cutoff_date = game_date - pd.Timedelta(days=1)
+        for spec_name in spec_names:
+            if (matchup_id, str(spec_name)) in archive_rows:
+                counts["reused_rows"] += 1
+                continue
+            model_bundle = model_bundles.get(str(spec_name))
+            if model_bundle is None:
+                counts["prediction_errors"] += 1
+                continue
+            model, metadata = model_bundle
+            expected_features = tuple(str(feature) for feature in metadata.get("features", []))
+            prepared_inputs_key = (
+                expected_features,
+                str(line["pitcher"]),
+                str(line["opponent_team"]),
+                bool(line["home_start"]),
+                game_date.strftime("%Y-%m-%d"),
+            )
+            try:
+                prepared_inputs = prepared_prediction_inputs_cache.get(prepared_inputs_key)
+                if prepared_inputs_key not in prepared_prediction_inputs_cache:
+                    prepared_inputs = prepare_matchup_prediction_inputs(
+                        starts=starts,
+                        metadata=metadata,
+                        pitcher=str(line["pitcher"]),
+                        opponent_team=str(line["opponent_team"]),
+                        cutoff_date=cutoff_date,
+                        home_start=1 if bool(line["home_start"]) else 0,
+                        matchup_date=game_date,
+                    )
+                    prepared_prediction_inputs_cache[prepared_inputs_key] = prepared_inputs
+                prediction = predict_matchup(
+                    starts=starts,
+                    model=model,
+                    metadata=metadata,
+                    pitcher=str(line["pitcher"]),
+                    opponent_team=str(line["opponent_team"]),
+                    cutoff_date=cutoff_date,
+                    home_start=1 if bool(line["home_start"]) else 0,
+                    matchup_date=game_date,
+                    prepared_inputs=prepared_inputs,
+                )
+            except Exception:
+                counts["prediction_errors"] += 1
+                continue
+
+            predicted_strikeouts = prediction.get("predicted_strikeouts")
+            line_comparison = (
+                compare_prediction_to_line(
+                    predicted_strikeouts=float(predicted_strikeouts),
+                    line_summary=dict(line),
+                    actual_strikeouts=float(actual_strikeouts),
+                )
+                if predicted_strikeouts is not None
+                else None
+            )
+            new_row = _archive_row(
+                request_id=request_id,
+                requested_at=timestamp,
+                request_origin="leaderboard_sync",
+                prediction_kind="leaderboard_backfill",
+                game_date=game_date.strftime("%Y-%m-%d"),
+                cutoff_date=cutoff_date.strftime("%Y-%m-%d"),
+                pitcher=str(prediction.get("pitcher") or line["pitcher"]),
+                pitcher_team=prediction.get("pitcher_team"),
+                opponent_team=str(prediction.get("opponent_team") or line["opponent_team"]),
+                home_start=bool(line["home_start"]),
+                spec_name=str(spec_name),
+                model_type=str(metadata.get("model_type", DEFAULT_MODEL_TYPE)),
+                predicted_strikeouts=predicted_strikeouts,
+                prediction_error=None,
+                feature_row=prediction.get("feature_row", {}) or {},
+                model_metrics=prediction.get("model_metrics", {}) or {},
+                lineup=prediction.get("lineup", {}) or {},
+                line_comparison=line_comparison,
+                request_context={
+                    "backfill_source": "leaderboard_saved_lines",
+                    "matchup_id": matchup_id,
+                },
+            )
+            new_rows.append(new_row)
+            archive_rows[(matchup_id, str(spec_name))] = new_row
+            counts["created_rows"] += 1
+
+    return new_rows, counts
 
 
 def _settle_row(

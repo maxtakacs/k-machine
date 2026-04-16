@@ -24,6 +24,7 @@ from k_machine.automation.scheduler import (
 )
 from k_machine.archive.reporting import save_prediction_review_bundle
 from k_machine.archive.service import (
+    backfill_prediction_archive_rows_for_lines,
     build_prediction_archive_review,
     build_single_prediction_archive_rows,
     build_slate_prediction_archive_rows,
@@ -440,23 +441,9 @@ def create_app() -> Flask:
         else:
             session.pop("leaderboard_flash_messages", None)
 
-    def populate_leaderboard_result(
-        context: dict,
-        *,
-        refresh_runtime: bool,
-    ) -> dict:
-        if refresh_runtime:
-            sync_result = ensure_runtime_current(requested_spec_names=[app_state.active_spec_name])
-            refresh_app_state_from_sync(app_state, sync_result)
-            context.clear()
-            context.update(base_context())
-        trained_specs = [spec for spec in context["saved_specs"] if bool(spec.get("has_trained_model"))]
+    def load_leaderboard_model_bundles(saved_specs: list[dict]) -> tuple[list[str], dict[str, tuple[object, dict]], list[str]]:
+        trained_specs = [spec for spec in saved_specs if bool(spec.get("has_trained_model"))]
         spec_names = [str(spec["name"]) for spec in trained_specs]
-        selected_consensus_spec_names = [
-            spec_name
-            for spec_name in context.get("selected_consensus_spec_names", [])
-            if spec_name in spec_names
-        ]
         model_bundles: dict[str, tuple[object, dict]] = {}
         for spec in trained_specs:
             spec_name = str(spec["name"])
@@ -469,25 +456,39 @@ def create_app() -> Flask:
                 model_bundles[spec_name] = load_model_bundle(model_path, metadata_path)
             except FileNotFoundError:
                 continue
-
         skipped_specs = [
             str(spec["name"])
-            for spec in context["saved_specs"]
+            for spec in saved_specs
             if not bool(spec.get("has_trained_model"))
         ]
-        context["sync_message"] = (
-            app_state.sync_message
-            if not skipped_specs
-            else (
-                f"{app_state.sync_message} "
+        return spec_names, model_bundles, skipped_specs
+
+    def populate_leaderboard_result(
+        context: dict,
+        *,
+        refresh_runtime: bool,
+    ) -> dict:
+        if refresh_runtime:
+            sync_result = ensure_runtime_current(requested_spec_names=[app_state.active_spec_name])
+            refresh_app_state_from_sync(app_state, sync_result)
+            context.clear()
+            context.update(base_context())
+        spec_names, model_bundles, skipped_specs = load_leaderboard_model_bundles(context["saved_specs"])
+        selected_consensus_spec_names = [
+            spec_name
+            for spec_name in context.get("selected_consensus_spec_names", [])
+            if spec_name in spec_names
+        ]
+        context["leaderboard_tracked_spec_names"] = spec_names
+        context["leaderboard_omitted_spec_names"] = []
+        sync_messages = [app_state.sync_message]
+        if skipped_specs:
+            sync_messages.append(
                 "Skipped leaderboard grading for specs without trained artifacts: "
                 f"{', '.join(skipped_specs)}."
             )
-        )
-        archive_rows = settle_prediction_archive_rows(
-            starts=app_state.starts,
-            rows=load_prediction_archive(),
-        )
+        context["sync_message"] = " ".join(message for message in sync_messages if message)
+        archive_rows = load_prediction_archive()
         leaderboard_result = build_ats_leaderboard(
             starts=app_state.starts,
             model_bundles=model_bundles,
@@ -495,6 +496,7 @@ def create_app() -> Flask:
             consensus_spec_names=selected_consensus_spec_names,
             saved_consensus_groups=context.get("saved_consensus_groups", []),
             archive_rows=archive_rows,
+            recompute_missing_predictions=False,
         )
         context["leaderboard_result"] = leaderboard_result
         return leaderboard_result
@@ -606,6 +608,8 @@ def create_app() -> Flask:
             },
             "spec_comparison": None,
             "leaderboard_result": None,
+            "leaderboard_tracked_spec_names": [],
+            "leaderboard_omitted_spec_names": [],
             "feature_impact_snapshot": load_feature_impact_snapshot(),
             "odds_api_key_present": effective_odds_api_key_present(),
             "masked_odds_api_key": masked_odds_api_key(),
@@ -914,15 +918,33 @@ def create_app() -> Flask:
             refresh_app_state_from_sync(app_state, sync_result)
             context.clear()
             context.update(base_context())
+            tracked_spec_names, model_bundles, _ = load_leaderboard_model_bundles(context["saved_specs"])
+            archive_rows = load_prediction_archive()
+            backfilled_rows, backfill_counts = backfill_prediction_archive_rows_for_lines(
+                starts=app_state.starts,
+                model_bundles=model_bundles,
+                spec_names=tracked_spec_names,
+                rows=archive_rows,
+            )
+            if backfilled_rows:
+                persist_prediction_archive_rows(starts=app_state.starts, new_rows=backfilled_rows)
             leaderboard_result = populate_leaderboard_result(context, refresh_runtime=False)
             after_sync = leaderboard_result["line_database"]
             unsettled_before = int(before_sync["unsettled_matchups"])
             unsettled_after = int(after_sync["unsettled_matchups"])
             settled_now = max(unsettled_before - unsettled_after, 0)
+            created_predictions = int(backfill_counts["created_rows"])
             if int(before_sync["selected_lines"]) == 0:
                 context["leaderboard_message"] = "No saved matchups are available for leaderboard result sync."
             elif unsettled_before == 0:
-                context["leaderboard_message"] = "All saved leaderboard matchups were already settled."
+                if created_predictions > 0:
+                    context["leaderboard_message"] = (
+                        f"All saved leaderboard matchups were already settled. "
+                        f"Backfilled {created_predictions} missing historical prediction"
+                        f"{'' if created_predictions == 1 else 's'} into the archive."
+                    )
+                else:
+                    context["leaderboard_message"] = "All saved leaderboard matchups were already settled."
             elif settled_now > 0:
                 context["leaderboard_message"] = (
                     f"Checked {unsettled_before} unsettled matchup"
@@ -930,11 +952,21 @@ def create_app() -> Flask:
                     f"{unsettled_after} matchup{'' if unsettled_after == 1 else 's'} "
                     f"still {'needs' if unsettled_after == 1 else 'need'} results."
                 )
+                if created_predictions > 0:
+                    context["leaderboard_message"] += (
+                        f" Backfilled {created_predictions} missing historical prediction"
+                        f"{'' if created_predictions == 1 else 's'}."
+                    )
             else:
                 context["leaderboard_message"] = (
                     f"Checked {unsettled_before} unsettled matchup"
                     f"{'' if unsettled_before == 1 else 's'} and did not find any new final results yet."
                 )
+                if created_predictions > 0:
+                    context["leaderboard_message"] += (
+                        f" Backfilled {created_predictions} missing historical prediction"
+                        f"{'' if created_predictions == 1 else 's'}."
+                    )
             set_leaderboard_flash_messages(leaderboard_message=context["leaderboard_message"])
             return redirect(url_for("leaderboard_page"))
         except Exception as exc:  # noqa: BLE001

@@ -26,6 +26,7 @@ from k_machine.config import (
 ACTIVE_SPEC_NAME = "active"
 SPEC_MODEL_DIR = MODEL_DIR / "specs"
 DEFAULT_DECAY_CONSTANT_DAYS = 90.0
+DEFAULT_PRIOR_SEASON_DISCOUNT = 1.0
 DEFAULT_RUNTIME_BACKEND = "sklearn"
 DEFAULT_ARTIFACT_STRATEGY = "joblib"
 
@@ -174,6 +175,7 @@ def load_spec(name: str = ACTIVE_SPEC_NAME) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"Feature spec '{cleaned_name}' does not exist.")
     payload = json.loads(path.read_text(encoding="ascii"))
+    metrics = payload.get("metrics") or {}
     payload["name"] = payload.get("name", cleaned_name)
     payload.setdefault("training_window", DEFAULT_TRAINING_WINDOW)
     payload.setdefault("model_type", DEFAULT_MODEL_TYPE)
@@ -181,10 +183,17 @@ def load_spec(name: str = ACTIVE_SPEC_NAME) -> dict:
         payload.get("model_type", DEFAULT_MODEL_TYPE),
         payload.get("model_params", {}),
     )
+    payload["metrics"] = metrics
     payload["decay_constant_days"] = float(
         payload.get(
             "decay_constant_days",
-            payload.get("metrics", {}).get("decay_constant_days", DEFAULT_DECAY_CONSTANT_DAYS),
+            metrics.get("decay_constant_days", DEFAULT_DECAY_CONSTANT_DAYS),
+        )
+    )
+    payload["prior_season_discount"] = float(
+        payload.get(
+            "prior_season_discount",
+            metrics.get("prior_season_discount", DEFAULT_PRIOR_SEASON_DISCOUNT),
         )
     )
     payload["tags"] = normalize_tags(payload.get("tags"))
@@ -209,6 +218,7 @@ def save_spec(
     model_type: str = DEFAULT_MODEL_TYPE,
     model_params: dict[str, object] | None = None,
     decay_constant_days: float = DEFAULT_DECAY_CONSTANT_DAYS,
+    prior_season_discount: float = DEFAULT_PRIOR_SEASON_DISCOUNT,
     overwrite: bool = False,
     metrics: dict | None = None,
     notes: str | None = None,
@@ -235,6 +245,7 @@ def save_spec(
         "model_type": normalize_model_type(model_type),
         "model_params": normalize_model_params(model_type, model_params),
         "decay_constant_days": float(decay_constant_days),
+        "prior_season_discount": float(prior_season_discount),
         "saved_at": datetime.now(timezone.utc).isoformat(),
         "metrics": metrics,
         "notes": notes,
@@ -261,6 +272,7 @@ def save_active_spec(
     model_type: str = DEFAULT_MODEL_TYPE,
     model_params: dict[str, object] | None = None,
     decay_constant_days: float = DEFAULT_DECAY_CONSTANT_DAYS,
+    prior_season_discount: float = DEFAULT_PRIOR_SEASON_DISCOUNT,
     metrics: dict | None = None,
     notes: str | None = None,
     rationale: str | None = None,
@@ -277,6 +289,7 @@ def save_active_spec(
         model_type=model_type,
         model_params=model_params,
         decay_constant_days=decay_constant_days,
+        prior_season_discount=prior_season_discount,
         overwrite=True,
         metrics=metrics,
         notes=notes or "Auto-saved from the model tuner.",
@@ -311,6 +324,9 @@ def list_saved_specs() -> list[dict]:
                 ),
                 "training_window": payload.get("training_window", DEFAULT_TRAINING_WINDOW),
                 "decay_constant_days": float(payload.get("decay_constant_days", DEFAULT_DECAY_CONSTANT_DAYS)),
+                "prior_season_discount": float(
+                    payload.get("prior_season_discount", DEFAULT_PRIOR_SEASON_DISCOUNT)
+                ),
                 "notes": payload.get("notes"),
                 "rationale": payload.get("rationale"),
                 "tags": list(payload.get("tags", [])),
@@ -378,6 +394,7 @@ def promote_spec(name: str) -> dict[str, object]:
         model_type=model_type,
         model_params=payload.get("model_params", {}),
         decay_constant_days=float(payload.get("decay_constant_days", DEFAULT_DECAY_CONSTANT_DAYS)),
+        prior_season_discount=float(payload.get("prior_season_discount", DEFAULT_PRIOR_SEASON_DISCOUNT)),
         metrics=payload.get("metrics"),
         notes=payload.get("notes"),
         rationale=payload.get("rationale"),
