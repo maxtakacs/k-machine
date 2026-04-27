@@ -1884,6 +1884,56 @@ button {
   margin-top: 0;
 }
 
+.today-pitcher-panel {
+  gap: 14px;
+}
+
+.today-line-box {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid rgba(214, 227, 255, 0.14);
+  border-radius: 16px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(143, 158, 173, 0.08));
+}
+
+.today-line-box.is-missing {
+  border-color: rgba(255, 173, 173, 0.28);
+  background:
+    linear-gradient(180deg, rgba(123, 32, 32, 0.18), rgba(90, 31, 31, 0.12));
+}
+
+.today-line-box p,
+.today-target-help {
+  margin: 4px 0 0;
+}
+
+.today-line-box strong {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  line-height: 1;
+}
+
+.today-book-breakdown {
+  margin-top: 0;
+}
+
+.today-run-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.today-run-form .today-target-help {
+  grid-column: 1 / -1;
+}
+
+.today-run-form button {
+  justify-self: start;
+}
+
 .leaderboard-sync-form button:disabled {
   cursor: not-allowed;
   opacity: 0.58;
@@ -2078,6 +2128,7 @@ button {
 
   .predict-form,
   .slate-custom-form,
+  .today-run-form,
   .tuner-toolbar,
   .automation-grid,
   .feature-impact-columns,

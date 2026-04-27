@@ -182,6 +182,60 @@ class LeaderboardBookBreakdownTests(unittest.TestCase):
         all_time_row = result["windows"][0]["rows"][0]
         self.assertEqual(all_time_row["wins"], 1)
 
+    def test_build_ats_leaderboard_reuses_historical_actual_archive_predictions(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 7.0,
+                "bookmakers": [],
+            }
+        ]
+        archive_rows = [
+            {
+                "requested_at": "2025-09-28T12:00:00Z",
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "spec_name": "active",
+                "predicted_strikeouts": 7.2,
+                "line": 7.0,
+                "line_available": True,
+                "actual_strikeouts": 8.0,
+                "lineup": {"status": "historical_actual", "used_lineup_features": True},
+            }
+        ]
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup") as predict_mock,
+        ):
+            result = build_ats_leaderboard(
+                starts=starts,
+                model_bundles={"active": (object(), {"model_type": "hist_gradient_boosting_poisson"})},
+                spec_names=["active"],
+                archive_rows=archive_rows,
+            )
+
+        predict_mock.assert_not_called()
+        all_time_row = result["windows"][0]["rows"][0]
+        self.assertEqual(all_time_row["wins"], 1)
+
     def test_build_ats_leaderboard_reuses_prepared_matchup_inputs_for_shared_feature_sets(self) -> None:
         starts = pd.DataFrame(
             [

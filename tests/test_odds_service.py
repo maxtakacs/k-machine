@@ -132,6 +132,81 @@ class OddsServiceNormalizationTests(unittest.TestCase):
 
         refresh_mock.assert_called_once_with([future_matchup], force_refresh=False)
 
+    def test_build_slate_line_contexts_skips_live_refresh_when_day_already_has_some_saved_lines(self) -> None:
+        matchups = [
+            MatchupRequest(
+                game_date=pd.Timestamp.today().normalize() + pd.Timedelta(days=5),
+                pitcher="Max Fried",
+                pitcher_team="NYY",
+                opponent_team="SF",
+                home_start=False,
+            ),
+            MatchupRequest(
+                game_date=pd.Timestamp.today().normalize() + pd.Timedelta(days=5),
+                pitcher="Logan Webb",
+                pitcher_team="SF",
+                opponent_team="NYY",
+                home_start=True,
+            ),
+        ]
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+
+        with (
+            patch("k_machine.odds.service.refresh_live_lines_for_matchups") as refresh_mock,
+            patch(
+                "k_machine.odds.service.find_cached_line_summary",
+                side_effect=[
+                    {"line": 6.5},
+                    None,
+                ],
+            ),
+            patch("k_machine.odds.service.lookup_actual_strikeouts", return_value=None),
+        ):
+            contexts = build_slate_line_contexts(starts=starts, matchups=matchups)
+
+        refresh_mock.assert_not_called()
+        self.assertEqual(contexts[line_matchup_key(matchups[0].game_date, "Max Fried", "SF", False)]["line_summary"], {"line": 6.5})
+        self.assertIsNone(contexts[line_matchup_key(matchups[1].game_date, "Logan Webb", "NYY", True)]["line_summary"])
+
+    def test_build_slate_line_contexts_can_skip_live_refresh(self) -> None:
+        future_matchup = MatchupRequest(
+            game_date=pd.Timestamp.today().normalize() + pd.Timedelta(days=5),
+            pitcher="Max Fried",
+            pitcher_team="NYY",
+            opponent_team="SF",
+            home_start=False,
+        )
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+
+        with (
+            patch("k_machine.odds.service.refresh_live_lines_for_matchups") as refresh_mock,
+            patch("k_machine.odds.service.find_cached_line_summary", return_value=None),
+            patch("k_machine.odds.service.lookup_actual_strikeouts", return_value=None),
+        ):
+            build_slate_line_contexts(starts=starts, matchups=[future_matchup], refresh_live=False)
+
+        refresh_mock.assert_not_called()
+
     def test_lookup_actual_strikeouts_resolves_last_first_starter_names(self) -> None:
         starts = pd.DataFrame(
             [

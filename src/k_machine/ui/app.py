@@ -55,6 +55,7 @@ from k_machine.odds.consensus_groups import (
 from k_machine.odds.leaderboard import build_ats_leaderboard, summarize_ats_line_database
 from k_machine.odds.service import (
     build_matchup_line_context,
+    find_cached_line_summary,
     line_comparison_allowed_for_date,
     line_context_to_comparison,
 )
@@ -442,7 +443,12 @@ def create_app() -> Flask:
             session.pop("leaderboard_flash_messages", None)
 
     def load_leaderboard_model_bundles(saved_specs: list[dict]) -> tuple[list[str], dict[str, tuple[object, dict]], list[str]]:
-        trained_specs = [spec for spec in saved_specs if bool(spec.get("has_trained_model"))]
+        trained_specs = [
+            spec
+            for spec in saved_specs
+            if bool(spec.get("has_trained_model"))
+            and normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE)) != "h2o_automl"
+        ]
         spec_names = [str(spec["name"]) for spec in trained_specs]
         model_bundles: dict[str, tuple[object, dict]] = {}
         for spec in trained_specs:
@@ -461,12 +467,19 @@ def create_app() -> Flask:
             for spec in saved_specs
             if not bool(spec.get("has_trained_model"))
         ]
+        skipped_specs.extend(
+            str(spec["name"])
+            for spec in saved_specs
+            if bool(spec.get("has_trained_model"))
+            and normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE)) == "h2o_automl"
+        )
         return spec_names, model_bundles, skipped_specs
 
     def populate_leaderboard_result(
         context: dict,
         *,
         refresh_runtime: bool,
+        backfill_missing_predictions: bool,
     ) -> dict:
         if refresh_runtime:
             sync_result = ensure_runtime_current(requested_spec_names=[app_state.active_spec_name])
@@ -484,11 +497,27 @@ def create_app() -> Flask:
         sync_messages = [app_state.sync_message]
         if skipped_specs:
             sync_messages.append(
-                "Skipped leaderboard grading for specs without trained artifacts: "
+                "Skipped leaderboard grading for specs without trained artifacts or unsupported runtime requirements: "
                 f"{', '.join(skipped_specs)}."
             )
         context["sync_message"] = " ".join(message for message in sync_messages if message)
         archive_rows = load_prediction_archive()
+        if backfill_missing_predictions:
+            backfilled_rows, backfill_counts = backfill_prediction_archive_rows_for_lines(
+                starts=app_state.starts,
+                model_bundles=model_bundles,
+                spec_names=spec_names,
+                rows=archive_rows,
+            )
+            if backfilled_rows:
+                persist_prediction_archive_rows(starts=app_state.starts, new_rows=backfilled_rows)
+                archive_rows = load_prediction_archive()
+                if not context.get("leaderboard_message"):
+                    created_predictions = int(backfill_counts["created_rows"])
+                    context["leaderboard_message"] = (
+                        f"Backfilled {created_predictions} missing historical leaderboard prediction"
+                        f"{'' if created_predictions == 1 else 's'} using prior-day data and the actual lineup."
+                    )
         leaderboard_result = build_ats_leaderboard(
             starts=app_state.starts,
             model_bundles=model_bundles,
@@ -506,6 +535,7 @@ def create_app() -> Flask:
         active_model_type = normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE))
         active_spec_name = str(active_spec.get("name", "active"))
         saved_specs = current_saved_specs()
+        saved_consensus_groups = load_saved_consensus_groups()
         selected_consensus_spec_names = get_selected_consensus_spec_names()
         selected_spec_names = [active_spec_name]
         archive_rows = load_prediction_archive()
@@ -519,6 +549,8 @@ def create_app() -> Flask:
                 if row.get("game_date")
             )
         leaderboard_flash_messages = consume_leaderboard_flash_messages()
+        today_target_options = build_today_run_options(saved_specs, saved_consensus_groups)
+        default_today_target = today_target_options[0]["value"] if today_target_options else ""
         return {
             "pitchers": app_state.pitchers,
             "teams": app_state.teams,
@@ -553,6 +585,12 @@ def create_app() -> Flask:
             "slate_preview": None,
             "slate_preview_exact": False,
             "slate_preview_show_banner": True,
+            "today_form": {
+                "target": default_today_target,
+            },
+            "today_preview": None,
+            "today_result": None,
+            "today_message": None,
             "backtest_form": {
                 "date_from": app_state.source_max_date.strftime("%Y-%m-%d"),
                 "date_to": app_state.source_max_date.strftime("%Y-%m-%d"),
@@ -578,8 +616,9 @@ def create_app() -> Flask:
             "model_catalog": MODEL_CATALOG,
             "model_hyperparameter_catalog": MODEL_HYPERPARAMETER_CATALOG,
             "saved_specs": saved_specs,
-            "saved_consensus_groups": load_saved_consensus_groups(),
+            "saved_consensus_groups": saved_consensus_groups,
             "selected_consensus_spec_names": selected_consensus_spec_names,
+            "today_target_options": today_target_options,
             "saved_spec_lookup": saved_spec_lookup(saved_specs),
             "active_spec_name": app_state.active_spec_name,
             "team_colors": TEAM_PRIMARY_COLORS,
@@ -639,6 +678,11 @@ def create_app() -> Flask:
         payload["active_page"] = "slate"
         return render_template("slate.html", **payload)
 
+    def render_today(context: dict) -> str:
+        payload = dict(context)
+        payload["active_page"] = "today"
+        return render_template("today.html", **payload)
+
     def render_leaderboard(context: dict) -> str:
         payload = dict(context)
         payload["active_page"] = "leaderboard"
@@ -670,6 +714,127 @@ def create_app() -> Flask:
             preview["previous_date"] = None
             preview["next_date"] = None
         return preview
+
+    def _cached_pitcher_line_summary(
+        *,
+        pitcher_name: str | None,
+        opponent_team: str,
+        game_date: str | pd.Timestamp,
+        home_start: bool,
+        starts: pd.DataFrame,
+    ) -> dict | None:
+        normalized_name = str(pitcher_name or "").strip()
+        if not normalized_name or normalized_name.upper() == "TBD":
+            return None
+        try:
+            resolved_pitcher = resolve_pitcher_name(starts, normalized_name)
+        except Exception:  # noqa: BLE001
+            resolved_pitcher = normalized_name
+        return find_cached_line_summary(
+            game_date=pd.to_datetime(game_date),
+            pitcher=resolved_pitcher,
+            opponent_team=opponent_team,
+            home_start=home_start,
+        )
+
+    def hydrate_matchups_with_cached_lines(matchups: list[dict], *, starts: pd.DataFrame) -> list[dict]:
+        for matchup in matchups:
+            game_date = matchup.get("game_date") or matchup.get("display_date") or matchup.get("selected_date")
+            if not game_date:
+                continue
+            away_line = _cached_pitcher_line_summary(
+                pitcher_name=matchup.get("away_pitcher", {}).get("name"),
+                opponent_team=str(matchup.get("home_team", "")).upper(),
+                game_date=game_date,
+                home_start=False,
+                starts=starts,
+            )
+            home_line = _cached_pitcher_line_summary(
+                pitcher_name=matchup.get("home_pitcher", {}).get("name"),
+                opponent_team=str(matchup.get("away_team", "")).upper(),
+                game_date=game_date,
+                home_start=True,
+                starts=starts,
+            )
+            matchup.setdefault("away_pitcher", {})["line_summary"] = away_line
+            matchup.setdefault("home_pitcher", {})["line_summary"] = home_line
+        return matchups
+
+    def trained_today_specs(saved_specs: list[dict]) -> list[dict]:
+        return [spec for spec in saved_specs if bool(spec.get("has_trained_model"))]
+
+    def build_today_run_options(saved_specs: list[dict], saved_consensus_groups: list[dict]) -> list[dict]:
+        trained_specs = trained_today_specs(saved_specs)
+        trained_spec_names = {str(spec["name"]) for spec in trained_specs}
+        options: list[dict] = []
+        for spec in trained_specs:
+            model_type = str(spec.get("model_type", DEFAULT_MODEL_TYPE))
+            model_label = MODEL_CATALOG.get(model_type, {}).get("label", model_type)
+            options.append(
+                {
+                    "value": f"spec:{spec['name']}",
+                    "label": str(spec["name"]),
+                    "kind": "Model",
+                    "description": f"{model_label} · {spec.get('feature_count', 0)} features",
+                }
+            )
+        for group in saved_consensus_groups:
+            group_spec_names = [str(spec_name) for spec_name in group.get("spec_names", []) if str(spec_name) in trained_spec_names]
+            if len(group_spec_names) < 2 or len(group_spec_names) != len(group.get("spec_names", [])):
+                continue
+            options.append(
+                {
+                    "value": f"consensus:{group['id']}",
+                    "label": str(group["name"]),
+                    "kind": "Consensus",
+                    "description": ", ".join(group_spec_names),
+                }
+            )
+        return options
+
+    def resolve_today_run_target(context: dict, target_value: str) -> tuple[str, list[str], str]:
+        normalized_value = str(target_value or "").strip()
+        saved_specs = {str(spec["name"]): spec for spec in trained_today_specs(context["saved_specs"])}
+        saved_groups = {str(group["id"]): group for group in context["saved_consensus_groups"]}
+        if normalized_value.startswith("spec:"):
+            spec_name = normalized_value.split(":", 1)[1].strip()
+            if spec_name not in saved_specs:
+                raise ValueError("Select a trained saved spec for Today.")
+            return normalized_value, [spec_name], spec_name
+        if normalized_value.startswith("consensus:"):
+            group_id = normalized_value.split(":", 1)[1].strip()
+            group = saved_groups.get(group_id)
+            if group is None:
+                raise ValueError("Select a saved consensus group for Today.")
+            group_spec_names = [str(spec_name) for spec_name in group.get("spec_names", []) if str(spec_name) in saved_specs]
+            if len(group_spec_names) < 2 or len(group_spec_names) != len(group.get("spec_names", [])):
+                raise ValueError("The selected consensus group is missing one or more trained saved specs.")
+            return normalized_value, group_spec_names, str(group.get("name") or "Consensus")
+        raise ValueError("Choose a model or saved consensus group before running Today.")
+
+    def populate_today_preview(context: dict) -> dict:
+        preview = preview_daily_slate(
+            pd.to_datetime(context["today"]),
+            search_upcoming=False,
+        )
+        hydrate_matchups_with_cached_lines(preview.get("matchups", []), starts=app_state.starts)
+        context["today_preview"] = preview
+        return preview
+
+    def preview_line_coverage(preview: dict) -> tuple[int, int]:
+        total_starters = 0
+        starters_with_lines = 0
+        for matchup in preview.get("matchups", []):
+            away_pitcher = matchup.get("away_pitcher", {})
+            home_pitcher = matchup.get("home_pitcher", {})
+            for pitcher in (away_pitcher, home_pitcher):
+                pitcher_name = str(pitcher.get("name", "")).strip()
+                if not pitcher_name or pitcher_name.upper() == "TBD":
+                    continue
+                total_starters += 1
+                if pitcher.get("line_summary"):
+                    starters_with_lines += 1
+        return starters_with_lines, total_starters
 
     def populate_slate_preview(context: dict, game_date: str, *, exact_preview: bool) -> dict:
         preview = preview_daily_slate(
@@ -846,6 +1011,15 @@ def create_app() -> Flask:
     def index() -> str:
         return render_home(base_context())
 
+    @app.get("/today")
+    def today_page() -> str:
+        context = base_context()
+        try:
+            populate_today_preview(context)
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_today(context)
+
     @app.get("/slate")
     def slate_page() -> str:
         context = base_context()
@@ -871,6 +1045,7 @@ def create_app() -> Flask:
             populate_leaderboard_result(
                 context,
                 refresh_runtime=False,
+                backfill_missing_predictions=True,
             )
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
@@ -928,7 +1103,11 @@ def create_app() -> Flask:
             )
             if backfilled_rows:
                 persist_prediction_archive_rows(starts=app_state.starts, new_rows=backfilled_rows)
-            leaderboard_result = populate_leaderboard_result(context, refresh_runtime=False)
+            leaderboard_result = populate_leaderboard_result(
+                context,
+                refresh_runtime=False,
+                backfill_missing_predictions=False,
+            )
             after_sync = leaderboard_result["line_database"]
             unsettled_before = int(before_sync["unsettled_matchups"])
             unsettled_after = int(after_sync["unsettled_matchups"])
@@ -1183,6 +1362,60 @@ def create_app() -> Flask:
             context["error"] = str(exc)
 
         return render_slate(context)
+
+    @app.post("/today")
+    def today() -> str:
+        context = base_context()
+        context["today_form"] = {
+            "target": request.form.get("today_target", context["today_form"]["target"]).strip(),
+        }
+        try:
+            today_preview = populate_today_preview(context)
+            if not today_preview.get("has_games"):
+                raise ValueError("No games are scheduled for today.")
+            _, selected_spec_names, selection_label = resolve_today_run_target(
+                context,
+                context["today_form"]["target"],
+            )
+            saved_line_count, total_starter_count = preview_line_coverage(today_preview)
+            sync_result = ensure_runtime_current(requested_spec_names=selected_spec_names)
+            context["sync_message"] = sync_result.message
+            today_result = project_daily_slate(
+                starts=sync_result.starts,
+                model_bundles=sync_result.models,
+                selected_spec_names=selected_spec_names,
+                game_date=pd.to_datetime(context["today"]),
+                compare_to_line=True,
+                refresh_live_lines=True,
+                search_upcoming=False,
+            )
+            hydrate_matchups_with_cached_lines(today_result.get("matchups", []), starts=sync_result.starts)
+            context["today_result"] = today_result
+            context["today_message"] = (
+                f"Ran {selection_label} against the saved strikeout lines for today's slate."
+            )
+            if total_starter_count and saved_line_count < total_starter_count:
+                context["warning"] = (
+                    f"Saved lines were available for {saved_line_count} of {total_starter_count} listed starters. "
+                    "The remaining pitchers were projected without a line match and were left annotated in the results."
+                )
+            archive_rows = build_slate_prediction_archive_rows(
+                slate_result=today_result,
+                request_origin="ui_today",
+            )
+            if archive_rows:
+                try:
+                    persist_prediction_archive_rows(
+                        starts=sync_result.starts,
+                        new_rows=archive_rows,
+                    )
+                except Exception as archive_exc:  # noqa: BLE001
+                    context["warning"] = (
+                        f"The Today run completed, but archive capture failed: {archive_exc}"
+                    )
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_today(context)
 
     @app.post("/slate/export/json")
     def slate_export_json() -> Response:

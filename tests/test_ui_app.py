@@ -70,6 +70,10 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             patch("k_machine.ui.app.odds_api_key", return_value=None),
             patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
             patch(
+                "k_machine.ui.app.backfill_prediction_archive_rows_for_lines",
+                return_value=([], {"created_rows": 0, "eligible_matchups": 0, "reused_rows": 0, "prediction_errors": 0}),
+            ),
+            patch(
                 "k_machine.ui.app.build_ats_leaderboard",
                 return_value={
                     "generated_at": "now",
@@ -156,6 +160,10 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             patch("k_machine.ui.app.odds_api_key", return_value=None),
             patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
             patch(
+                "k_machine.ui.app.backfill_prediction_archive_rows_for_lines",
+                return_value=([], {"created_rows": 0, "eligible_matchups": 0, "reused_rows": 0, "prediction_errors": 0}),
+            ),
+            patch(
                 "k_machine.ui.app.build_ats_leaderboard",
                 return_value={
                     "generated_at": "now",
@@ -184,7 +192,101 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             ["spec-8", "spec-9"],
         )
 
-    def test_leaderboard_includes_h2o_specs_automatically(self) -> None:
+    def test_leaderboard_backfills_missing_predictions_on_page_load(self) -> None:
+        app_state = AppState(
+            starts=pd.DataFrame(
+                [
+                    {
+                        "player_name": "Fresh Pitcher",
+                        "batting_team": "NYY",
+                        "home_start": True,
+                        "game_date": pd.Timestamp("2026-03-25"),
+                        "strikeouts": 7,
+                    }
+                ]
+            ),
+            active_model=object(),
+            active_metadata={"model_type": "hist_gradient_boosting_poisson"},
+            active_spec_name="active",
+            pitchers=["Fresh Pitcher"],
+            teams=["NYY"],
+            source_max_date=pd.Timestamp("2026-03-25"),
+            feature_catalog={},
+            sync_message="fresh",
+        )
+        backfilled_rows = [
+            {
+                "archive_id": "row-1",
+                "game_date": "2026-03-25",
+                "spec_name": "active",
+                "predicted_strikeouts": 6.9,
+                "lineup": {"status": "projected"},
+            }
+        ]
+
+        with (
+            patch("k_machine.ui.app.load_app_state", return_value=app_state),
+            patch(
+                "k_machine.ui.app.load_spec",
+                return_value={
+                    "name": "active",
+                    "model_type": "hist_gradient_boosting_poisson",
+                    "features": [],
+                    "training_window": "all_available",
+                    "model_params": {},
+                    "decay_constant_days": 90.0,
+                    "notes": None,
+                    "rationale": None,
+                    "tags": [],
+                },
+            ),
+            patch(
+                "k_machine.ui.app.list_saved_specs",
+                return_value=[
+                    {"name": "active", "has_trained_model": True, "model_type": "hist_gradient_boosting_poisson"}
+                ],
+            ),
+            patch("k_machine.ui.app.load_prediction_archive", side_effect=[[], [], backfilled_rows]),
+            patch("k_machine.ui.app.load_saved_consensus_groups", return_value=[]),
+            patch("k_machine.ui.app.load_line_pull_automation_settings", return_value={"enabled": False}),
+            patch("k_machine.ui.app.launch_agent_installed", return_value=False),
+            patch("k_machine.ui.app.load_automation_run_log", return_value=[]),
+            patch("k_machine.ui.app.effective_odds_api_key_present", return_value=False),
+            patch("k_machine.ui.app.odds_api_key", return_value=None),
+            patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
+            patch(
+                "k_machine.ui.app.backfill_prediction_archive_rows_for_lines",
+                return_value=(
+                    backfilled_rows,
+                    {"created_rows": 1, "eligible_matchups": 1, "reused_rows": 0, "prediction_errors": 0},
+                ),
+            ) as backfill_mock,
+            patch("k_machine.ui.app.persist_prediction_archive_rows") as persist_mock,
+            patch(
+                "k_machine.ui.app.build_ats_leaderboard",
+                return_value={
+                    "generated_at": "now",
+                    "line_database": {},
+                    "bucket_labels": [],
+                    "consensus": {"selected_specs": [], "windows": []},
+                    "saved_consensuses": {"windows": []},
+                    "windows": [],
+                },
+            ),
+            patch("k_machine.ui.app.render_template", return_value="ok") as render_mock,
+        ):
+            app = create_app()
+            response = app.test_client().get("/leaderboard")
+
+        self.assertEqual(response.status_code, 200)
+        backfill_mock.assert_called_once()
+        persist_mock.assert_called_once_with(starts=app_state.starts, new_rows=backfilled_rows)
+        self.assertEqual(
+            render_mock.call_args.kwargs["leaderboard_message"],
+            "Backfilled 1 missing historical leaderboard prediction using prior-day data and the actual lineup.",
+        )
+
+    def test_leaderboard_omits_h2o_specs_from_tracked_models(self) -> None:
         app_state = AppState(
             starts=pd.DataFrame(
                 [
@@ -246,6 +348,10 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             patch("k_machine.ui.app.odds_api_key", return_value=None),
             patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
             patch(
+                "k_machine.ui.app.backfill_prediction_archive_rows_for_lines",
+                return_value=([], {"created_rows": 0, "eligible_matchups": 0, "reused_rows": 0, "prediction_errors": 0}),
+            ),
+            patch(
                 "k_machine.ui.app.build_ats_leaderboard",
                 return_value={
                     "generated_at": "now",
@@ -264,11 +370,15 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             leaderboard_mock.call_args.kwargs["spec_names"],
-            ["active", "opening-day", "h2o-automl", "spec-1", "spec-2", "spec-3", "spec-4", "spec-5", "spec-6", "spec-7"],
+            ["active", "opening-day", "spec-1", "spec-2", "spec-3", "spec-4", "spec-5", "spec-6", "spec-7"],
         )
         self.assertEqual(
             render_mock.call_args.kwargs["leaderboard_omitted_spec_names"],
             [],
+        )
+        self.assertIn(
+            "h2o-automl",
+            render_mock.call_args.kwargs["sync_message"],
         )
 
     def test_leaderboard_passes_selected_consensus_specs_to_builder_from_session(self) -> None:
@@ -660,6 +770,301 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.location.endswith("/leaderboard"))
+
+
+class TodayPageTests(unittest.TestCase):
+    def _app_state(self) -> AppState:
+        return AppState(
+            starts=pd.DataFrame(
+                [
+                    {
+                        "player_name": "Max Fried",
+                        "batting_team": "BOS",
+                        "pitcher_team": "NYY",
+                        "home_start": True,
+                        "game_date": pd.Timestamp("2026-04-26"),
+                        "strikeouts": 7,
+                    },
+                    {
+                        "player_name": "Garrett Crochet",
+                        "batting_team": "NYY",
+                        "pitcher_team": "BOS",
+                        "home_start": False,
+                        "game_date": pd.Timestamp("2026-04-26"),
+                        "strikeouts": 8,
+                    },
+                ]
+            ),
+            active_model=object(),
+            active_metadata={"model_type": "hist_gradient_boosting_poisson"},
+            active_spec_name="active",
+            pitchers=["Garrett Crochet", "Max Fried"],
+            teams=["BOS", "NYY"],
+            source_max_date=pd.Timestamp("2026-04-26"),
+            feature_catalog={},
+            sync_message="fresh",
+        )
+
+    def _active_spec_payload(self) -> dict:
+        return {
+            "name": "active",
+            "model_type": "hist_gradient_boosting_poisson",
+            "features": [],
+            "training_window": "all_available",
+            "model_params": {},
+            "decay_constant_days": 90.0,
+            "notes": None,
+            "rationale": None,
+            "tags": [],
+        }
+
+    def _today_preview(self) -> dict:
+        return {
+            "requested_date": "2026-04-27",
+            "selected_date": "2026-04-27",
+            "display_date": "2026-04-27",
+            "game_count": 1,
+            "warning_count": 0,
+            "has_games": True,
+            "status_message": "Showing slate for April 27, 2026.",
+            "source_refreshed_label": "2026-04-27 09:00 AM EDT",
+            "matchups": [
+                {
+                    "game_date": "2026-04-27",
+                    "status": "Scheduled",
+                    "game_number": 1,
+                    "is_doubleheader": False,
+                    "away_team": "BOS",
+                    "home_team": "NYY",
+                    "away_pitcher": {
+                        "name": "Garrett Crochet",
+                        "headshot_url": None,
+                        "era": "2.95",
+                        "k_per_9": "10.8",
+                        "whip": "1.05",
+                    },
+                    "home_pitcher": {
+                        "name": "Max Fried",
+                        "headshot_url": None,
+                        "era": "2.75",
+                        "k_per_9": "9.9",
+                        "whip": "1.01",
+                    },
+                    "warnings": [],
+                    "warning_count": 0,
+                }
+            ],
+        }
+
+    def test_today_page_loads_exact_today_preview(self) -> None:
+        line_summary = {
+            "line": 6.5,
+            "bookmaker_count": 2,
+            "line_min": 6.5,
+            "line_max": 7.0,
+            "bookmakers": [],
+        }
+        with (
+            patch("k_machine.ui.app.load_app_state", return_value=self._app_state()),
+            patch("k_machine.ui.app.load_spec", return_value=self._active_spec_payload()),
+            patch(
+                "k_machine.ui.app.list_saved_specs",
+                return_value=[
+                    {
+                        "name": "active",
+                        "has_trained_model": True,
+                        "model_type": "hist_gradient_boosting_poisson",
+                        "feature_count": 10,
+                        "is_active": True,
+                    }
+                ],
+            ),
+            patch("k_machine.ui.app.load_prediction_archive", return_value=[]),
+            patch("k_machine.ui.app.load_saved_consensus_groups", return_value=[]),
+            patch("k_machine.ui.app.load_line_pull_automation_settings", return_value={"enabled": False}),
+            patch("k_machine.ui.app.launch_agent_installed", return_value=False),
+            patch("k_machine.ui.app.load_automation_run_log", return_value=[]),
+            patch("k_machine.ui.app.effective_odds_api_key_present", return_value=False),
+            patch("k_machine.ui.app.odds_api_key", return_value=None),
+            patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
+            patch("k_machine.ui.app.preview_daily_slate", return_value=self._today_preview()) as preview_mock,
+            patch("k_machine.ui.app.find_cached_line_summary", side_effect=[line_summary, line_summary]),
+            patch("k_machine.ui.app.render_template", return_value="ok") as render_mock,
+        ):
+            app = create_app()
+            response = app.test_client().get("/today")
+
+        self.assertEqual(response.status_code, 200)
+        preview_mock.assert_called_once_with(pd.to_datetime("2026-04-27"), search_upcoming=False)
+        self.assertEqual(render_mock.call_args.args[0], "today.html")
+        self.assertEqual(render_mock.call_args.kwargs["active_page"], "today")
+        self.assertEqual(
+            render_mock.call_args.kwargs["today_preview"]["matchups"][0]["away_pitcher"]["line_summary"]["line"],
+            6.5,
+        )
+
+    def test_today_post_allows_partial_saved_lines_without_retrying_missing_matchups(self) -> None:
+        line_summary = {
+            "line": 6.5,
+            "bookmaker_count": 2,
+            "line_min": 6.5,
+            "line_max": 7.0,
+            "bookmakers": [],
+        }
+        today_result = {
+            "selected_date": "2026-04-27",
+            "cutoff_date": "2026-04-26",
+            "selected_spec_names": ["active"],
+            "rows": [],
+            "matchups": self._today_preview()["matchups"],
+        }
+        app_state = self._app_state()
+        sync_result = RuntimeSyncResult(
+            starts=app_state.starts,
+            models={"active": (object(), {"model_type": "hist_gradient_boosting_poisson"})},
+            corpus_updated=False,
+            model_updates={"active": False},
+            model_fallbacks={"active": False},
+            message="fresh",
+        )
+        with (
+            patch("k_machine.ui.app.load_app_state", return_value=app_state),
+            patch("k_machine.ui.app.load_spec", return_value=self._active_spec_payload()),
+            patch(
+                "k_machine.ui.app.list_saved_specs",
+                return_value=[
+                    {
+                        "name": "active",
+                        "has_trained_model": True,
+                        "model_type": "hist_gradient_boosting_poisson",
+                        "feature_count": 10,
+                        "is_active": True,
+                    }
+                ],
+            ),
+            patch("k_machine.ui.app.load_prediction_archive", return_value=[]),
+            patch("k_machine.ui.app.load_saved_consensus_groups", return_value=[]),
+            patch("k_machine.ui.app.load_line_pull_automation_settings", return_value={"enabled": False}),
+            patch("k_machine.ui.app.launch_agent_installed", return_value=False),
+            patch("k_machine.ui.app.load_automation_run_log", return_value=[]),
+            patch("k_machine.ui.app.effective_odds_api_key_present", return_value=False),
+            patch("k_machine.ui.app.odds_api_key", return_value=None),
+            patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
+            patch("k_machine.ui.app.preview_daily_slate", return_value=self._today_preview()),
+            patch("k_machine.ui.app.find_cached_line_summary", side_effect=[line_summary, None, line_summary, None]),
+            patch("k_machine.ui.app.ensure_runtime_current", return_value=sync_result) as sync_mock,
+            patch("k_machine.ui.app.project_daily_slate", return_value=today_result) as project_mock,
+            patch("k_machine.ui.app.build_slate_prediction_archive_rows", return_value=[]),
+            patch("k_machine.ui.app.render_template", return_value="ok") as render_mock,
+        ):
+            app = create_app()
+            response = app.test_client().post("/today", data={"today_target": "spec:active"})
+
+        self.assertEqual(response.status_code, 200)
+        sync_mock.assert_called_once_with(requested_spec_names=["active"])
+        project_mock.assert_called_once_with(
+            starts=sync_result.starts,
+            model_bundles=sync_result.models,
+            selected_spec_names=["active"],
+            game_date=pd.to_datetime("2026-04-27"),
+            compare_to_line=True,
+            refresh_live_lines=True,
+            search_upcoming=False,
+        )
+        self.assertIn("Saved lines were available for 1 of 2 listed starters", render_mock.call_args.kwargs["warning"])
+
+    def test_today_post_runs_saved_consensus_without_live_refresh(self) -> None:
+        line_summary = {
+            "line": 6.5,
+            "bookmaker_count": 2,
+            "line_min": 6.5,
+            "line_max": 7.0,
+            "bookmakers": [],
+        }
+        today_result = {
+            "selected_date": "2026-04-27",
+            "cutoff_date": "2026-04-26",
+            "selected_spec_names": ["active", "spec-a"],
+            "rows": [],
+            "matchups": self._today_preview()["matchups"],
+        }
+        app_state = self._app_state()
+        sync_result = RuntimeSyncResult(
+            starts=app_state.starts,
+            models={
+                "active": (object(), {"model_type": "hist_gradient_boosting_poisson"}),
+                "spec-a": (object(), {"model_type": "hist_gradient_boosting_poisson"}),
+            },
+            corpus_updated=False,
+            model_updates={"active": False, "spec-a": False},
+            model_fallbacks={"active": False, "spec-a": False},
+            message="fresh",
+        )
+        with (
+            patch("k_machine.ui.app.load_app_state", return_value=app_state),
+            patch("k_machine.ui.app.load_spec", return_value=self._active_spec_payload()),
+            patch(
+                "k_machine.ui.app.list_saved_specs",
+                return_value=[
+                    {
+                        "name": "active",
+                        "has_trained_model": True,
+                        "model_type": "hist_gradient_boosting_poisson",
+                        "feature_count": 10,
+                        "is_active": True,
+                    },
+                    {
+                        "name": "spec-a",
+                        "has_trained_model": True,
+                        "model_type": "hist_gradient_boosting_poisson",
+                        "feature_count": 12,
+                        "is_active": False,
+                    },
+                ],
+            ),
+            patch(
+                "k_machine.ui.app.load_saved_consensus_groups",
+                return_value=[
+                    {
+                        "id": "grp-1",
+                        "name": "Morning Board",
+                        "spec_names": ["active", "spec-a"],
+                        "created_at": "now",
+                    }
+                ],
+            ),
+            patch("k_machine.ui.app.load_prediction_archive", return_value=[]),
+            patch("k_machine.ui.app.load_line_pull_automation_settings", return_value={"enabled": False}),
+            patch("k_machine.ui.app.launch_agent_installed", return_value=False),
+            patch("k_machine.ui.app.load_automation_run_log", return_value=[]),
+            patch("k_machine.ui.app.effective_odds_api_key_present", return_value=False),
+            patch("k_machine.ui.app.odds_api_key", return_value=None),
+            patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
+            patch("k_machine.ui.app.preview_daily_slate", return_value=self._today_preview()),
+            patch("k_machine.ui.app.find_cached_line_summary", side_effect=[line_summary, line_summary, line_summary, line_summary]),
+            patch("k_machine.ui.app.ensure_runtime_current", return_value=sync_result) as sync_mock,
+            patch("k_machine.ui.app.project_daily_slate", return_value=today_result) as project_mock,
+            patch("k_machine.ui.app.build_slate_prediction_archive_rows", return_value=[]),
+            patch("k_machine.ui.app.render_template", return_value="ok") as render_mock,
+        ):
+            app = create_app()
+            response = app.test_client().post("/today", data={"today_target": "consensus:grp-1"})
+
+        self.assertEqual(response.status_code, 200)
+        sync_mock.assert_called_once_with(requested_spec_names=["active", "spec-a"])
+        project_mock.assert_called_once_with(
+            starts=sync_result.starts,
+            model_bundles=sync_result.models,
+            selected_spec_names=["active", "spec-a"],
+            game_date=pd.to_datetime("2026-04-27"),
+            compare_to_line=True,
+            refresh_live_lines=True,
+            search_upcoming=False,
+        )
+        self.assertEqual(
+            render_mock.call_args.kwargs["today_message"],
+            "Ran Morning Board against the saved strikeout lines for today's slate.",
+        )
 
 
 if __name__ == "__main__":

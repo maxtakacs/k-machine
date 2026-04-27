@@ -1,0 +1,393 @@
+{% extends "base.html" %}
+
+{% block title %}K-Machine Today{% endblock %}
+
+{% block body %}
+<main class="page-shell single-column">
+  <section class="hero-panel workbench-hero">
+    <div class="hero-grid">
+      <div class="hero-copy-block">
+        <p class="eyebrow">Live Board</p>
+        <h1>Today</h1>
+        <p class="hero-copy">
+          Review today's probable starters with their saved strikeout lines, then run one model or one saved consensus against the lined board.
+        </p>
+      </div>
+      <div class="hero-sidecar">
+        <div class="meta-strip hero-meta">
+          <div>
+            <span class="meta-label">Board date</span>
+            <strong>{{ today|human_date }}</strong>
+          </div>
+          <div>
+            <span class="meta-label">Latest local data</span>
+            <strong>{{ source_max_date|human_date }}</strong>
+          </div>
+          {% if today_preview %}
+          <div>
+            <span class="meta-label">Schedule refresh</span>
+            <strong>{{ today_preview.source_refreshed_label }}</strong>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="app-panel">
+    {% if sync_message %}
+    <section class="sync-banner sync-banner-current" data-banner data-sync-banner="auto-refresh">
+      <div class="sync-banner-copy">
+        <strong>Auto refresh</strong>
+        <p data-sync-banner-text>Today's available model targets are current.</p>
+      </div>
+      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-banner-close>
+        <span aria-hidden="true">&times;</span>
+      </button>
+    </section>
+    {% endif %}
+
+    {% if error %}
+    <section class="message error">
+      <strong>Today error</strong>
+      <p>{{ error }}</p>
+    </section>
+    {% endif %}
+
+    {% if warning %}
+    <section class="message warning">
+      <strong>Today warning</strong>
+      <p>{{ warning }}</p>
+    </section>
+    {% endif %}
+
+    {% if today_message %}
+    <section class="message">
+      <strong>Today run</strong>
+      <p>{{ today_message }}</p>
+    </section>
+    {% endif %}
+
+    <div class="panel-block no-divider">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Today's Matchups</p>
+          <h2>Lined board.</h2>
+        </div>
+        <p class="block-copy">
+          This page reuses saved strikeout lines whenever the day already has any cached coverage, and only retries a live pull when the entire board is still empty.
+        </p>
+      </div>
+
+      {% if today_preview %}
+      <section class="result-card slate-result">
+        <div class="result-header">
+          <div>
+            <p class="result-label">Today's Matchups:</p>
+            <h2>{{ today_preview.display_date|human_date }}</h2>
+          </div>
+          <div class="result-meta">
+            <p><span>Games</span>{{ today_preview.game_count }}</p>
+            <p><span>Warnings</span>{{ today_preview.warning_count }}</p>
+            <p><span>Refreshed</span>{{ today_preview.source_refreshed_label }}</p>
+          </div>
+        </div>
+
+        {% set preview_banner_class = "sync-banner-warning" if today_preview.warning_count else ("sync-banner-error" if not today_preview.has_games else "sync-banner-current") %}
+        {% set preview_banner_label = "Today warning" if today_preview.warning_count else ("Today unavailable" if not today_preview.has_games else "Today board loaded") %}
+        <section class="sync-banner {{ preview_banner_class }} compact-banner" data-banner>
+          <div class="sync-banner-copy">
+            <strong>{{ preview_banner_label }}</strong>
+            <p>
+              {{ today_preview.status_message }}
+              {% if today_preview.warning_count %}
+              {{ today_preview.warning_count }} matchup warning{{ "" if today_preview.warning_count == 1 else "s" }} detected from the current schedule feed.
+              {% endif %}
+            </p>
+          </div>
+          <button class="sync-banner-close" type="button" aria-label="Close today status notice" data-banner-close>
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </section>
+
+        {% if today_preview.has_games %}
+        <div class="matchup-grid">
+          {% for matchup in today_preview.matchups %}
+          <article class="matchup-card">
+            <div class="matchup-card-header">
+              <span class="team-abbrev" style="--team-color: {{ team_colors.get(matchup.away_team, '#122027') }}">{{ matchup.away_team }}</span>
+              <span class="matchup-divider">@</span>
+              <span class="team-abbrev" style="--team-color: {{ team_colors.get(matchup.home_team, '#122027') }}">{{ matchup.home_team }}</span>
+              {% if matchup.is_doubleheader %}
+              <span class="matchup-flag">DH{% if matchup.game_number %} G{{ matchup.game_number }}{% endif %}</span>
+              {% endif %}
+              {% if matchup.warning_count %}
+              <span class="matchup-flag matchup-flag-warning">{{ matchup.warning_count }} warning{{ "" if matchup.warning_count == 1 else "s" }}</span>
+              {% endif %}
+              <span class="matchup-status">{{ matchup.status }}</span>
+            </div>
+
+            {% if matchup.warning_count %}
+            <div class="matchup-warning-list">
+              {% for warning in matchup.warnings %}
+              <span class="warning-pill warning-pill-{{ warning.severity }}">{{ warning.message }}</span>
+              {% endfor %}
+            </div>
+            {% endif %}
+
+            <div class="pitcher-showdown">
+              {% for side in ("away_pitcher", "home_pitcher") %}
+              {% set pitcher = matchup[side] %}
+              {% set line_summary = pitcher.line_summary %}
+              {% set opponent_team = matchup.home_team if side == "away_pitcher" else matchup.away_team %}
+              {% set team_code = matchup.away_team if side == "away_pitcher" else matchup.home_team %}
+              <div class="pitcher-panel today-pitcher-panel">
+                <div class="pitcher-bio">
+                  {% if pitcher.headshot_url %}
+                  <img class="pitcher-headshot" src="{{ pitcher.headshot_url }}" alt="{{ pitcher.name }}" loading="lazy">
+                  {% else %}
+                  <div class="pitcher-headshot placeholder-headshot">{{ pitcher.name[:1] }}</div>
+                  {% endif %}
+                  <div>
+                    <div class="pitcher-name">{{ pitcher.name }}</div>
+                    <div class="pitcher-team-meta">
+                      <span class="team-abbrev" style="--team-color: {{ team_colors.get(team_code, '#122027') }}">{{ team_code }}</span>
+                      <span>vs {{ opponent_team }}</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="pitcher-stats">
+                  <span><strong>ERA</strong>{{ pitcher.era or "--" }}</span>
+                  <span><strong>K/9</strong>{{ pitcher.k_per_9 or "--" }}</span>
+                  <span><strong>WHIP</strong>{{ pitcher.whip or "--" }}</span>
+                </div>
+                <div class="today-line-box {% if not line_summary %}is-missing{% endif %}">
+                  <div>
+                    <span class="summary-label">Strikeout line</span>
+                    {% if line_summary %}
+                    <strong>{{ "%.2f"|format(line_summary.line) }}</strong>
+                    <p>{{ line_summary.bookmaker_count }} book{{ "" if line_summary.bookmaker_count == 1 else "s" }} · {{ "%.2f"|format(line_summary.line_min) }} to {{ "%.2f"|format(line_summary.line_max) }}</p>
+                    {% else %}
+                    <strong>Missing</strong>
+                    <p>Pull and save today's line before this page can run.</p>
+                    {% endif %}
+                  </div>
+                  {% if line_summary and line_summary.bookmakers %}
+                  <details class="book-breakdown book-breakdown-compact today-book-breakdown">
+                    <summary>View books</summary>
+                    <div class="book-breakdown-list">
+                      {% for bookmaker in line_summary.bookmakers %}
+                      <div class="book-breakdown-row">
+                        <span>{{ bookmaker.title or bookmaker.key or "Unknown book" }}</span>
+                        <span>{{ "%.2f"|format(bookmaker.line) if bookmaker.line is not none else "N/A" }}</span>
+                        <span>O {{ bookmaker.over_price if bookmaker.over_price is not none else "N/A" }}</span>
+                        <span>U {{ bookmaker.under_price if bookmaker.under_price is not none else "N/A" }}</span>
+                      </div>
+                      {% endfor %}
+                    </div>
+                  </details>
+                  {% endif %}
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </article>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </section>
+      {% endif %}
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Run Board</p>
+          <h2>Execute selection.</h2>
+        </div>
+        <p class="block-copy">
+          Choose one trained model or one saved consensus group. Partial line coverage is allowed, and unmatched pitchers stay annotated in the results.
+        </p>
+      </div>
+
+      <form class="today-run-form slate-form" method="post" action="{{ url_for('today') }}">
+        <label>
+          <span>Model or consensus</span>
+          <select name="today_target" {% if not today_target_options %}disabled{% endif %}>
+            {% for option in today_target_options %}
+            <option value="{{ option.value }}" {% if option.value == today_form.target %}selected{% endif %}>
+              {{ option.kind }} · {{ option.label }}
+            </option>
+            {% endfor %}
+          </select>
+        </label>
+        {% if today_target_options %}
+        <p class="table-subtext today-target-help">
+          {% for option in today_target_options %}
+          {% if option.value == today_form.target %}
+          {{ option.description }}
+          {% endif %}
+          {% endfor %}
+        </p>
+        {% else %}
+        <p class="table-subtext today-target-help">Train at least one saved spec before using Today.</p>
+        {% endif %}
+        <button type="submit" {% if not today_target_options %}disabled{% endif %}>Run Today's Lined Slate</button>
+      </form>
+    </div>
+
+    {% if today_result %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Results</p>
+          <h2>Today's projection table.</h2>
+        </div>
+        <p class="block-copy">
+          Today's slate with saved strikeout lines only. Cutoff uses {{ today_result.cutoff_date|human_date }}.
+        </p>
+      </div>
+
+      <section class="result-card slate-result">
+        <div class="table-shell">
+          <table class="slate-table" data-line-discrepancy-sort="1">
+            <thead>
+              <tr>
+                <th>Pitcher</th>
+                <th>Opponent</th>
+                <th>Location</th>
+                <th>Line</th>
+                {% for spec_name in today_result.selected_spec_names %}
+                {% set spec = saved_spec_lookup.get(spec_name, {}) %}
+                <th class="sortable-model-header-cell">
+                  <button
+                    type="button"
+                    class="model-sort-button"
+                    data-model-sort-header
+                    data-spec-name="{{ spec_name }}"
+                    aria-label="Sort by {{ spec_name }} line discrepancy"
+                    aria-pressed="false"
+                  >
+                    <span class="model-sort-name">{{ spec_name }}</span>
+                    <span class="model-sort-indicator" aria-hidden="true">↕</span>
+                  </button>
+                  <div class="table-subtext">{{ model_catalog[spec.model_type].label if spec.model_type in model_catalog else spec.model_type or "Unknown model" }}</div>
+                </th>
+                {% endfor %}
+                <th>Actual</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in today_result.rows %}
+              <tr>
+                <td>
+                  <div class="table-player">
+                    {% if row.pitcher_profile.headshot_url %}
+                    <img class="table-player-headshot" src="{{ row.pitcher_profile.headshot_url }}" alt="{{ row.pitcher }}" loading="lazy">
+                    {% else %}
+                    <div class="table-player-headshot placeholder-headshot">{{ row.pitcher[:1] }}</div>
+                    {% endif %}
+                    <span>{{ row.pitcher }}</span>
+                  </div>
+                </td>
+                <td><span class="team-abbrev" style="--team-color: {{ team_colors.get(row.opponent_team, '#122027') }}">{{ row.opponent_team }}</span></td>
+                <td>{{ "Home" if row.home_start else "Away" }}</td>
+                {% set first_spec = today_result.selected_spec_names[0] %}
+                {% set first_line = row.line_comparisons[first_spec] %}
+                <td>
+                  {% if first_line and first_line.available %}
+                  <div>{{ "%.2f"|format(first_line.line) }}</div>
+                  <div class="table-subtext">{{ first_line.bookmaker_count }} book{{ "" if first_line.bookmaker_count == 1 else "s" }}</div>
+                  {% if first_line.bookmakers %}
+                  <details class="book-breakdown book-breakdown-compact">
+                    <summary>View books</summary>
+                    <div class="book-breakdown-list">
+                      {% for bookmaker in first_line.bookmakers %}
+                      <div class="book-breakdown-row">
+                        <span>{{ bookmaker.title or bookmaker.key or "Unknown book" }}</span>
+                        <span>{{ "%.2f"|format(bookmaker.line) if bookmaker.line is not none else "N/A" }}</span>
+                        <span>O {{ bookmaker.over_price if bookmaker.over_price is not none else "N/A" }}</span>
+                        <span>U {{ bookmaker.under_price if bookmaker.under_price is not none else "N/A" }}</span>
+                      </div>
+                      {% endfor %}
+                    </div>
+                  </details>
+                  {% endif %}
+                  {% else %}
+                  <div>-</div>
+                  <div class="table-subtext">{{ first_line.message if first_line and first_line.message else "No line" }}</div>
+                  {% endif %}
+                </td>
+                {% for spec_name in today_result.selected_spec_names %}
+                {% set projection_detail = row.projection_details[spec_name] %}
+                {% set line_info = row.line_comparisons[spec_name] %}
+                {% set discrepancy = (line_info.predicted_edge|abs) if (line_info and line_info.available and line_info.predicted_edge is not none) else none %}
+                <td
+                  data-model-projection-cell
+                  data-spec-name="{{ spec_name }}"
+                  data-line-discrepancy="{{ "%.6f"|format(discrepancy) if discrepancy is not none else "" }}"
+                >
+                  {% if row.projections[spec_name] is not none %}
+                  <div>{{ "%.2f"|format(row.projections[spec_name]) }}</div>
+                  <div class="table-subtext">
+                    {% if line_info and line_info.available %}
+                    {{ line_info.predicted_side|upper }} {{ "%+.2f"|format(line_info.predicted_edge) }} · {{ "%.0f%%"|format(line_info.clear_line_probability * 100) if line_info.clear_line_probability is not none else "N/A" }}
+                    {% else %}
+                    {{ line_info.message if line_info and line_info.message else "No line" }}
+                    {% endif %}
+                  </div>
+                  {% if projection_detail %}
+                  <div class="table-subtext">{{ projection_detail.lineup_status|lineup_status_label }}</div>
+                  {% endif %}
+                  {% else %}
+                  {% if projection_detail and projection_detail.error %}
+                  <div>-</div>
+                  <div class="table-subtext">{{ projection_detail.error }}</div>
+                  {% else %}
+                  -
+                  {% endif %}
+                  {% endif %}
+                </td>
+                {% endfor %}
+                <td>
+                  {% if first_line and first_line.available and first_line.actual_strikeouts is not none %}
+                  <div>{{ "%.0f"|format(first_line.actual_strikeouts) }}</div>
+                  <div class="table-subtext">{{ first_line.actual_side|upper if first_line.actual_side else "N/A" }}</div>
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                <td>
+                  {% if row.warning_count %}
+                  <div class="table-warning-stack">
+                    {% for warning in row.warnings %}
+                    <span class="warning-pill warning-pill-{{ warning.severity }}">{{ warning.message }}</span>
+                    {% endfor %}
+                  </div>
+                  {% endif %}
+                  {% if row.details is string %}
+                  <div>{{ row.details }}</div>
+                  {% elif row.details %}
+                  <div>
+                    Recent K: {{ "%.2f"|format(row.details.pitcher_recent_k or 0) }},
+                    Opp K rate: {{ "%.3f"|format(row.details.opp_recent_k_rate or 0) }},
+                    Vs opp K: {{ "%.2f"|format(row.details.pitcher_vs_opp_recent_k or 0) }},
+                    {{ row.details.lineup_status|lineup_status_label }}
+                  </div>
+                  {% else %}
+                  <div>-</div>
+                  {% endif %}
+                  <div class="table-subtext">Row ID: {{ row.row_id }}</div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

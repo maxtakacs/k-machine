@@ -666,6 +666,7 @@ def project_daily_slate(
     selected_spec_names: list[str],
     game_date: pd.Timestamp,
     compare_to_line: bool = False,
+    refresh_live_lines: bool = True,
     search_upcoming: bool = False,
     max_days_ahead: int = DEFAULT_UPCOMING_SEARCH_DAYS,
 ) -> dict:
@@ -733,7 +734,15 @@ def project_daily_slate(
                         home_start=True,
                     )
                 )
-    line_contexts = build_slate_line_contexts(starts=starts, matchups=slate_matchups) if compare_to_line else None
+    line_contexts = (
+        build_slate_line_contexts(
+            starts=starts,
+            matchups=slate_matchups,
+            refresh_live=refresh_live_lines,
+        )
+        if compare_to_line
+        else None
+    )
     rows: list[dict] = []
     for game in games:
         rows.append(

@@ -129,6 +129,56 @@ class ArchiveBackfillTests(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertEqual(counts["reused_rows"], 1)
 
+    def test_backfill_prediction_archive_rows_reuses_historical_actual_archive_row(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {
+                    "player_name": "Max Fried",
+                    "batting_team": "SF",
+                    "pitcher_team": "ATL",
+                    "home_start": False,
+                    "game_date": pd.Timestamp("2025-09-28"),
+                    "strikeouts": 8,
+                }
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 7.0,
+                "bookmakers": [],
+            }
+        ]
+        existing_rows = [
+            {
+                "requested_at": "2025-09-28T12:00:00Z",
+                "matchup_id": "2025-09-28|max fried|SF|0",
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "spec_name": "active",
+                "predicted_strikeouts": 7.2,
+                "lineup": {"status": "historical_actual", "used_lineup_features": True},
+            }
+        ]
+
+        with patch("k_machine.archive.service.predict_matchup") as predict_mock:
+            rows, counts = backfill_prediction_archive_rows_for_lines(
+                starts=starts,
+                model_bundles={"active": (object(), {"model_type": "hist_gradient_boosting_poisson"})},
+                spec_names=["active"],
+                selected_lines=selected_lines,
+                rows=existing_rows,
+            )
+
+        predict_mock.assert_not_called()
+        self.assertEqual(rows, [])
+        self.assertEqual(counts["reused_rows"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

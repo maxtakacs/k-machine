@@ -863,6 +863,7 @@ def build_slate_line_contexts(
     *,
     starts: pd.DataFrame,
     matchups: list[MatchupRequest],
+    refresh_live: bool = True,
 ) -> dict[str, dict]:
     if not matchups:
         return {}
@@ -872,17 +873,41 @@ def build_slate_line_contexts(
         for matchup in matchups
         if normalized_today <= normalize_game_day(matchup.game_date)
     ]
-    if future_matchups:
+    cached_line_summaries = {
+        line_matchup_key(matchup.game_date, matchup.pitcher, matchup.opponent_team, matchup.home_start): (
+            find_cached_line_summary(
+                game_date=matchup.game_date,
+                pitcher=matchup.pitcher,
+                opponent_team=matchup.opponent_team,
+                home_start=matchup.home_start,
+            )
+        )
+        for matchup in matchups
+    }
+    has_any_cached_lines = any(summary is not None for summary in cached_line_summaries.values())
+    if refresh_live and future_matchups and not has_any_cached_lines:
         refresh_live_lines_for_matchups(future_matchups, force_refresh=False)
+        cached_line_summaries = {
+            line_matchup_key(matchup.game_date, matchup.pitcher, matchup.opponent_team, matchup.home_start): (
+                find_cached_line_summary(
+                    game_date=matchup.game_date,
+                    pitcher=matchup.pitcher,
+                    opponent_team=matchup.opponent_team,
+                    home_start=matchup.home_start,
+                )
+            )
+            for matchup in matchups
+        }
 
     contexts: dict[str, dict] = {}
     for matchup in matchups:
-        line_summary = find_cached_line_summary(
-            game_date=matchup.game_date,
-            pitcher=matchup.pitcher,
-            opponent_team=matchup.opponent_team,
-            home_start=matchup.home_start,
+        matchup_key = line_matchup_key(
+            matchup.game_date,
+            matchup.pitcher,
+            matchup.opponent_team,
+            matchup.home_start,
         )
+        line_summary = cached_line_summaries.get(matchup_key)
         actual_strikeouts = lookup_actual_strikeouts(
             starts=starts,
             pitcher=matchup.pitcher,
@@ -890,7 +915,7 @@ def build_slate_line_contexts(
             game_date=matchup.game_date,
             home_start=matchup.home_start,
         )
-        contexts[line_matchup_key(matchup.game_date, matchup.pitcher, matchup.opponent_team, matchup.home_start)] = {
+        contexts[matchup_key] = {
             "line_summary": line_summary,
             "actual_strikeouts": actual_strikeouts,
         }

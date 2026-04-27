@@ -139,7 +139,11 @@ def _archive_rows_by_spec_matchup(rows: Sequence[dict]) -> dict[tuple[str, str],
             continue
         lineup = row.get("lineup") or {}
         lineup_status = str(lineup.get("status") or "").strip().lower()
-        if lineup_status not in {"projected", "confirmed"}:
+        lineup_features_used = bool(lineup.get("used_lineup_features"))
+        reusable_lineup = lineup_status in {"projected", "confirmed", "historical_actual"} or (
+            lineup_status == "fallback" and not lineup_features_used
+        )
+        if not reusable_lineup:
             continue
         if row.get("predicted_strikeouts") is None:
             continue

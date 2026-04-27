@@ -469,9 +469,11 @@ Why it exists:
 Important behavior:
 
 - Prefers archived predictions when they already exist.
-- Normal leaderboard page loads do not backfill missing historical predictions inline; they grade from durable archive rows only, which prevents large saved-line gaps from exploding page latency.
-- Leaderboard sync is the path that backfills missing archived predictions for saved historical lines, then persists and settles them through the archive service.
+- Leaderboard page loads backfill any settled saved-line gaps that are still missing an archived prediction, then persist those synthetic historical rows so later loads can reuse them.
+- Leaderboard sync reuses the same historical backfill path, then continues with the explicit unsettled-result refresh flow.
 - Historical leaderboard backfills must use the information available before first pitch, which means `cutoff_date = game_date - 1 day` and `matchup_date = game_date`.
+- Reusable leaderboard archive rows include `projected`, `confirmed`, and `historical_actual` lineup statuses, plus `fallback` only when the saved row did not use lineup features.
+- `h2o_automl` saved specs are intentionally excluded from the leaderboard grading stack because H2O runtime startup is too expensive for normal page loads.
 - The UI auto-grades every trained saved spec on `/leaderboard` again. The page is kept manageable with collapsible line-database, consensus, and per-window result sections instead of hiding models from the default leaderboard.
 - Normal leaderboard page loads use raw archive rows only as cached prediction inputs and do not resettle the archive; archive settlement remains part of the archive review and explicit leaderboard sync flows.
 - Supports saved consensus groups and selected consensus sets.
@@ -627,6 +629,8 @@ Pages implemented:
   - Workbench for single-matchup predictions.
 - `slate.html`
   - Daily slate preview and full-slate projection workflow.
+- `today.html`
+  - Current-day exact slate board with cached strikeout-line cards and a runner for one trained spec or one saved consensus group that allows partial line coverage and only retries a live pull when the day has zero saved lines.
 - `tuner.html`
   - Model tuner and saved-spec manager.
 - `automation.html`
@@ -752,6 +756,7 @@ These locations are the durable local state of the app:
 Primary GET pages:
 
 - `/`
+- `/today`
 - `/slate`
 - `/model-tuner`
 - `/automation`
@@ -762,6 +767,7 @@ Primary GET pages:
 Primary POST actions:
 
 - `/predict`
+- `/today`
 - `/slate`
 - `/slate/export/json`
 - `/slate/export/csv`
@@ -874,7 +880,7 @@ Important constraint:
 The test suite is narrow but targeted. Current test files cover:
 
 - `tests/test_ui_app.py`
-  - leaderboard/UI runtime-refresh behavior and session-driven consensus handling
+  - leaderboard/UI runtime-refresh behavior, session-driven consensus handling, and the Today-page lined-slate execution flow
 - `tests/test_automation_line_pull.py`
   - daily line pull default behavior
 - `tests/test_consensus_groups.py`
@@ -884,7 +890,7 @@ The test suite is narrow but targeted. Current test files cover:
 - `tests/test_lineup_service.py`
   - projected lineup generation, partial-month cache resolution, same-hand game logic, replacement logic
 - `tests/test_odds_service.py`
-  - name normalization, accented-name matching, future-date line refresh behavior, line comparison semantics
+  - name normalization, accented-name matching, future-date line refresh behavior, optional cached-only slate line lookup, and line comparison semantics
 - `tests/test_runtime_sync.py`
   - current-month corpus refresh logic and artifact fallback behavior
 - `tests/test_schedule_team_resolution.py`

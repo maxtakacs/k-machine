@@ -246,6 +246,7 @@ for "same model, different recency weighting" experiments.
 The local Flask app currently includes:
 
 - a workbench page for single-matchup prediction
+- a dedicated `Today` page that locks onto the current day's exact slate, shows each probable starter's saved strikeout line inside the matchup card, prefers already-pulled saved lines, and only retries a live pull when the entire day still has zero saved lines
 - a dedicated daily slate page separate from the workbench
 - automatic slate preview loading when the slate page opens, so probable pitching matchups appear before projections run
 - day-by-day slate browsing with previous/next arrows that can stay on an exact no-games date
@@ -269,6 +270,7 @@ The local Flask app currently includes:
 - a dedicated archive page for filtered prediction review and saved review bundles
 - a dedicated backtests page for historical replay, grouped summaries, and local report saves
 - spec-based prediction selection on workbench and slate pages
+- Today-page execution can target one trained saved spec or one saved consensus group, allows partial line coverage, and leaves unmatched pitchers annotated instead of retrying once the day already has some saved lines
 - optional betting-line comparison on single-matchup and slate predictions
 - a dedicated ATS leaderboard page for saved specs with a responsive card layout
 - per-model leaderboard card expansions showing ATS performance against each stored bookmaker quote directly
@@ -281,10 +283,13 @@ The local Flask app currently includes:
   - the line database, consensus pane, and saved-spec result windows are collapsible so the page stays navigable as the saved-model list grows
   - leaderboard page loads no longer resettle the full prediction archive before grading; archive rows are now used only as cached prediction inputs, while result settlement remains an explicit archive and sync workflow
   - leaderboard loads now prefer settled archive predictions for grading only when that archived prediction used a projected or confirmed lineup
-  - normal leaderboard renders no longer backfill missing saved-line predictions inline, which avoids recomputing thousands of historical spec-matchup projections during a plain page visit
+  - leaderboard renders now backfill any settled saved-line gaps that are still missing an archived prediction, then persist those historical projections so future loads can reuse them
+  - those historical leaderboard backfills use `cutoff_date = game_date - 1 day` plus the actual lineup faced on the game date, so the synthetic projection matches what the model hypothetically would have known before first pitch
+  - leaderboard/archive reuse now treats `historical_actual` lineup rows as valid cached backfills, so those projections are not regenerated on every page load
+  - the retained H2O AutoML experiment is no longer part of the leaderboard grading stack because loading it requires a full H2O runtime spin-up and materially slows page opens for little day-to-day value
   - leaderboard page opens now use the current in-memory runtime snapshot instead of forcing a full runtime refresh on every visit
   - the leaderboard line-database panel now includes a `Sync Unsettled Results` action that reruns settlement checks for every pending saved matchup and reports how many new results were found
-  - leaderboard sync now also backfills any missing archived predictions for saved historical lines by replaying the matchup with the information available before first pitch, using `cutoff_date = game_date - 1 day`
+  - leaderboard sync still reuses the same historical backfill path while also checking unsettled results
   - leaderboard sync now forces a fresh corpus rebuild when needed, so March 26, 2026-style “yesterday is final but still unsettled” gaps do not stay stuck behind stale current-month Statcast cache metadata
   - ATS settlement resolves pitcher-name format differences between saved line feeds and starter-table rows, including API-style `Last, First` storage
 - custom slate requests now fall back to an existing saved artifact when a selected spec cannot be refreshed for the current training window, instead of failing the whole run
