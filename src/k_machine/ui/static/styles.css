@@ -1934,6 +1934,52 @@ button {
   justify-self: start;
 }
 
+.today-picks-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.today-picks-toolbar-copy p:last-child {
+  margin: 4px 0 0;
+}
+
+.today-picks-actions {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.today-picks-actions .secondary-button {
+  margin: 0;
+}
+
+.today-picks-toggle {
+  min-width: 44px;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+.today-picks-plaintext {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.today-picks-plaintext pre {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 0.83rem;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
 .leaderboard-sync-form button:disabled {
   cursor: not-allowed;
   opacity: 0.58;
@@ -2086,7 +2132,8 @@ button {
   .global-api-banner,
   .block-header,
   .result-header,
-  .leaderboard-empty-state {
+  .leaderboard-empty-state,
+  .today-picks-toolbar {
     grid-template-columns: 1fr;
   }
 

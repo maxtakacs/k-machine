@@ -591,6 +591,7 @@ def create_app() -> Flask:
             "today_preview": None,
             "today_result": None,
             "today_message": None,
+            "today_pick_export": None,
             "backtest_form": {
                 "date_from": app_state.source_max_date.strftime("%Y-%m-%d"),
                 "date_to": app_state.source_max_date.strftime("%Y-%m-%d"),
@@ -835,6 +836,83 @@ def create_app() -> Flask:
                 if pitcher.get("line_summary"):
                     starters_with_lines += 1
         return starters_with_lines, total_starters
+
+    def _format_pick_line_value(value: float) -> str:
+        return f"{float(value):.1f}"
+
+    def _format_pick_edge(value: float) -> str:
+        return f"{float(value):+.1f}"
+
+    def build_today_pick_export(today_result: dict, *, edge_threshold: float = 0.5) -> dict:
+        selected_spec_names = [str(spec_name) for spec_name in today_result.get("selected_spec_names", []) if str(spec_name)]
+        pick_rows: list[dict] = []
+        if not selected_spec_names:
+            return {
+                "threshold": edge_threshold,
+                "count": 0,
+                "plaintext": "",
+                "rows": [],
+            }
+
+        for row in today_result.get("rows", []):
+            line_comparisons = row.get("line_comparisons", {})
+            candidate_comparisons = []
+            for spec_name in selected_spec_names:
+                comparison = line_comparisons.get(spec_name)
+                if not comparison or not comparison.get("available"):
+                    candidate_comparisons = []
+                    break
+                predicted_edge = comparison.get("predicted_edge")
+                predicted_side = str(comparison.get("predicted_side") or "").lower()
+                line_value = comparison.get("line")
+                if predicted_edge is None or line_value is None or predicted_side not in {"over", "under"}:
+                    candidate_comparisons = []
+                    break
+                candidate_comparisons.append(
+                    {
+                        "edge": float(predicted_edge),
+                        "side": predicted_side,
+                        "line": float(line_value),
+                    }
+                )
+
+            if not candidate_comparisons:
+                continue
+
+            if len(candidate_comparisons) == 1:
+                first = candidate_comparisons[0]
+                if abs(first["edge"]) < edge_threshold:
+                    continue
+                avg_edge = first["edge"]
+                side = first["side"]
+                line_value = first["line"]
+            else:
+                first_side = candidate_comparisons[0]["side"]
+                if any(item["side"] != first_side or abs(item["edge"]) < edge_threshold for item in candidate_comparisons):
+                    continue
+                avg_edge = sum(item["edge"] for item in candidate_comparisons) / len(candidate_comparisons)
+                side = first_side
+                line_value = candidate_comparisons[0]["line"]
+
+            pick_rows.append(
+                {
+                    "pitcher": str(row.get("pitcher", "")).strip(),
+                    "side": side,
+                    "line": line_value,
+                    "avg_edge": avg_edge,
+                    "text": (
+                        f"{str(row.get('pitcher', '')).strip()} {side.title()} "
+                        f"{_format_pick_line_value(line_value)}; {_format_pick_edge(avg_edge)}"
+                    ),
+                }
+            )
+
+        return {
+            "threshold": edge_threshold,
+            "count": len(pick_rows),
+            "plaintext": "\n".join(pick_row["text"] for pick_row in pick_rows),
+            "rows": pick_rows,
+        }
 
     def populate_slate_preview(context: dict, game_date: str, *, exact_preview: bool) -> dict:
         preview = preview_daily_slate(
@@ -1391,6 +1469,7 @@ def create_app() -> Flask:
             )
             hydrate_matchups_with_cached_lines(today_result.get("matchups", []), starts=sync_result.starts)
             context["today_result"] = today_result
+            context["today_pick_export"] = build_today_pick_export(today_result)
             context["today_message"] = (
                 f"Ran {selection_label} against the saved strikeout lines for today's slate."
             )

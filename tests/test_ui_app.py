@@ -985,7 +985,42 @@ class TodayPageTests(unittest.TestCase):
             "selected_date": "2026-04-27",
             "cutoff_date": "2026-04-26",
             "selected_spec_names": ["active", "spec-a"],
-            "rows": [],
+            "rows": [
+                {
+                    "pitcher": "Max Fried",
+                    "line_comparisons": {
+                        "active": {
+                            "available": True,
+                            "line": 6.5,
+                            "predicted_side": "over",
+                            "predicted_edge": 0.8,
+                        },
+                        "spec-a": {
+                            "available": True,
+                            "line": 6.5,
+                            "predicted_side": "over",
+                            "predicted_edge": 0.6,
+                        },
+                    },
+                },
+                {
+                    "pitcher": "Garrett Crochet",
+                    "line_comparisons": {
+                        "active": {
+                            "available": True,
+                            "line": 7.5,
+                            "predicted_side": "under",
+                            "predicted_edge": -0.7,
+                        },
+                        "spec-a": {
+                            "available": True,
+                            "line": 7.5,
+                            "predicted_side": "over",
+                            "predicted_edge": 0.7,
+                        },
+                    },
+                },
+            ],
             "matchups": self._today_preview()["matchups"],
         }
         app_state = self._app_state()
@@ -1064,6 +1099,10 @@ class TodayPageTests(unittest.TestCase):
         self.assertEqual(
             render_mock.call_args.kwargs["today_message"],
             "Ran Morning Board against the saved strikeout lines for today's slate.",
+        )
+        self.assertEqual(
+            render_mock.call_args.kwargs["today_pick_export"]["plaintext"],
+            "Max Fried Over 6.5; +0.7",
         )
 
 

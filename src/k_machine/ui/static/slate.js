@@ -1,4 +1,73 @@
 (() => {
+  const copyPicksRoot = document.querySelector("[data-copy-picks-root]");
+  if (copyPicksRoot) {
+    const copyButton = copyPicksRoot.querySelector("[data-copy-picks-button]");
+    const toggleButton = copyPicksRoot.querySelector("[data-copy-picks-toggle]");
+    const panel = document.querySelector("[data-copy-picks-panel]");
+    const originalButtonText = copyButton ? copyButton.textContent : "";
+
+    const setPanelOpen = (open) => {
+      if (!toggleButton || !panel) return;
+      toggleButton.setAttribute("aria-expanded", open ? "true" : "false");
+      toggleButton.textContent = open ? "▴" : "▾";
+      panel.hidden = !open;
+    };
+
+    const revealFallbackToggle = () => {
+      if (!toggleButton) return;
+      toggleButton.hidden = false;
+      if (!toggleButton.dataset.bound) {
+        toggleButton.dataset.bound = "1";
+        toggleButton.addEventListener("click", () => {
+          const expanded = toggleButton.getAttribute("aria-expanded") === "true";
+          setPanelOpen(!expanded);
+        });
+      }
+    };
+
+    const setCopyFeedback = (label) => {
+      if (!copyButton) return;
+      copyButton.textContent = label;
+      window.setTimeout(() => {
+        copyButton.textContent = originalButtonText;
+      }, 1800);
+    };
+
+    const fallbackCopy = async (text) => {
+      const helper = document.createElement("textarea");
+      helper.value = text;
+      helper.setAttribute("readonly", "");
+      helper.style.position = "absolute";
+      helper.style.left = "-9999px";
+      document.body.appendChild(helper);
+      helper.select();
+      helper.setSelectionRange(0, helper.value.length);
+      const copied = document.execCommand("copy");
+      document.body.removeChild(helper);
+      if (!copied) {
+        throw new Error("copy failed");
+      }
+    };
+
+    if (copyButton) {
+      copyButton.addEventListener("click", async () => {
+        const text = copyButton.dataset.copyPicksText || "";
+        revealFallbackToggle();
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            await fallbackCopy(text);
+          }
+          setCopyFeedback("Copied");
+        } catch (_error) {
+          setPanelOpen(true);
+          setCopyFeedback("Copy failed");
+        }
+      });
+    }
+  }
+
   const projectionTable = document.querySelector(".slate-table[data-line-discrepancy-sort]");
   if (projectionTable && projectionTable.dataset.lineDiscrepancySort === "1") {
     const projectionBody = projectionTable.querySelector("tbody");

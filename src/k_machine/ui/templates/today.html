@@ -249,6 +249,44 @@
       </div>
 
       <section class="result-card slate-result">
+        {% if today_pick_export %}
+        <div class="today-picks-toolbar">
+          <div class="today-picks-toolbar-copy">
+            <p class="summary-label">Clipboard export</p>
+            <p>
+              {% if today_pick_export.count %}
+              {{ today_pick_export.count }} pick{{ "" if today_pick_export.count == 1 else "s" }} met the {{ "%.1f"|format(today_pick_export.threshold) }} strikeout threshold.
+              {% else %}
+              No picks met the {{ "%.1f"|format(today_pick_export.threshold) }} strikeout threshold.
+              {% endif %}
+            </p>
+          </div>
+          <div class="today-picks-actions" data-copy-picks-root>
+            <button
+              type="button"
+              class="secondary-button"
+              data-copy-picks-button
+              data-copy-picks-text="{{ today_pick_export.plaintext }}"
+              {% if not today_pick_export.count %}disabled{% endif %}
+            >
+              Copy Picks Over {{ "%.1f"|format(today_pick_export.threshold) }}
+            </button>
+            <button
+              type="button"
+              class="today-picks-toggle secondary-button"
+              data-copy-picks-toggle
+              aria-expanded="false"
+              hidden
+            >
+              ▾
+            </button>
+          </div>
+        </div>
+        <div class="today-picks-plaintext" data-copy-picks-panel hidden>
+          <p class="summary-label">Plaintext fallback</p>
+          <pre>{{ today_pick_export.plaintext }}</pre>
+        </div>
+        {% endif %}
         <div class="table-shell">
           <table class="slate-table" data-line-discrepancy-sort="1">
             <thead>
