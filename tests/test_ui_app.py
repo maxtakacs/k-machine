@@ -773,6 +773,9 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
 
 
 class TodayPageTests(unittest.TestCase):
+    def _today_string(self) -> str:
+        return pd.Timestamp.today().normalize().strftime("%Y-%m-%d")
+
     def _app_state(self) -> AppState:
         return AppState(
             starts=pd.DataFrame(
@@ -820,17 +823,17 @@ class TodayPageTests(unittest.TestCase):
 
     def _today_preview(self) -> dict:
         return {
-            "requested_date": "2026-04-27",
-            "selected_date": "2026-04-27",
-            "display_date": "2026-04-27",
+            "requested_date": self._today_string(),
+            "selected_date": self._today_string(),
+            "display_date": self._today_string(),
             "game_count": 1,
             "warning_count": 0,
             "has_games": True,
-            "status_message": "Showing slate for April 27, 2026.",
-            "source_refreshed_label": "2026-04-27 09:00 AM EDT",
+            "status_message": "Showing slate for today.",
+            "source_refreshed_label": f"{self._today_string()} 09:00 AM EDT",
             "matchups": [
                 {
-                    "game_date": "2026-04-27",
+                    "game_date": self._today_string(),
                     "status": "Scheduled",
                     "game_number": 1,
                     "is_doubleheader": False,
@@ -895,7 +898,7 @@ class TodayPageTests(unittest.TestCase):
             response = app.test_client().get("/today")
 
         self.assertEqual(response.status_code, 200)
-        preview_mock.assert_called_once_with(pd.to_datetime("2026-04-27"), search_upcoming=False)
+        preview_mock.assert_called_once_with(pd.to_datetime(self._today_string()), search_upcoming=False)
         self.assertEqual(render_mock.call_args.args[0], "today.html")
         self.assertEqual(render_mock.call_args.kwargs["active_page"], "today")
         self.assertEqual(
@@ -912,7 +915,7 @@ class TodayPageTests(unittest.TestCase):
             "bookmakers": [],
         }
         today_result = {
-            "selected_date": "2026-04-27",
+            "selected_date": self._today_string(),
             "cutoff_date": "2026-04-26",
             "selected_spec_names": ["active"],
             "rows": [],
@@ -966,7 +969,7 @@ class TodayPageTests(unittest.TestCase):
             starts=sync_result.starts,
             model_bundles=sync_result.models,
             selected_spec_names=["active"],
-            game_date=pd.to_datetime("2026-04-27"),
+            game_date=pd.to_datetime(self._today_string()),
             compare_to_line=True,
             refresh_live_lines=True,
             search_upcoming=False,
@@ -982,7 +985,7 @@ class TodayPageTests(unittest.TestCase):
             "bookmakers": [],
         }
         today_result = {
-            "selected_date": "2026-04-27",
+            "selected_date": self._today_string(),
             "cutoff_date": "2026-04-26",
             "selected_spec_names": ["active", "spec-a"],
             "rows": [
@@ -1091,7 +1094,7 @@ class TodayPageTests(unittest.TestCase):
             starts=sync_result.starts,
             model_bundles=sync_result.models,
             selected_spec_names=["active", "spec-a"],
-            game_date=pd.to_datetime("2026-04-27"),
+            game_date=pd.to_datetime(self._today_string()),
             compare_to_line=True,
             refresh_live_lines=True,
             search_upcoming=False,
@@ -1104,6 +1107,99 @@ class TodayPageTests(unittest.TestCase):
             render_mock.call_args.kwargs["today_pick_export"]["plaintext"],
             "Max Fried Over 6.5; +0.7",
         )
+
+
+class ModelDetailsPageTests(unittest.TestCase):
+    def test_model_details_page_builds_selected_target(self) -> None:
+        app_state = AppState(
+            starts=pd.DataFrame(
+                [
+                    {
+                        "player_name": "Max Fried",
+                        "batting_team": "SF",
+                        "home_start": False,
+                        "game_date": pd.Timestamp("2026-03-25"),
+                        "strikeouts": 7,
+                    }
+                ]
+            ),
+            active_model=object(),
+            active_metadata={"model_type": "hist_gradient_boosting_poisson"},
+            active_spec_name="active",
+            pitchers=["Max Fried"],
+            teams=["SF"],
+            source_max_date=pd.Timestamp("2026-03-25"),
+            feature_catalog={},
+            sync_message="fresh",
+        )
+
+        with (
+            patch("k_machine.ui.app.load_app_state", return_value=app_state),
+            patch(
+                "k_machine.ui.app.load_spec",
+                return_value={
+                    "name": "active",
+                    "model_type": "hist_gradient_boosting_poisson",
+                    "features": [],
+                    "training_window": "all_available",
+                    "model_params": {},
+                    "decay_constant_days": 90.0,
+                    "notes": None,
+                    "rationale": None,
+                    "tags": [],
+                },
+            ),
+            patch(
+                "k_machine.ui.app.list_saved_specs",
+                return_value=[
+                    {"name": "active", "has_trained_model": True, "model_type": "hist_gradient_boosting_poisson", "feature_count": 10, "is_active": True},
+                    {"name": "challenger", "has_trained_model": False, "model_type": "hist_gradient_boosting_poisson", "feature_count": 12, "is_active": False},
+                ],
+            ),
+            patch(
+                "k_machine.ui.app.load_saved_consensus_groups",
+                return_value=[
+                    {"id": "group_1", "name": "Favorites", "spec_names": ["active", "challenger"], "created_at": "now"}
+                ],
+            ),
+            patch("k_machine.ui.app.load_prediction_archive", return_value=[]),
+            patch("k_machine.ui.app.load_line_pull_automation_settings", return_value={"enabled": False}),
+            patch("k_machine.ui.app.launch_agent_installed", return_value=False),
+            patch("k_machine.ui.app.load_automation_run_log", return_value=[]),
+            patch("k_machine.ui.app.effective_odds_api_key_present", return_value=False),
+            patch("k_machine.ui.app.odds_api_key", return_value=None),
+            patch("k_machine.ui.app.effective_odds_api_key", return_value=None),
+            patch(
+                "k_machine.ui.app.backfill_prediction_archive_rows_for_lines",
+                return_value=([], {"created_rows": 0, "eligible_matchups": 0, "reused_rows": 0, "prediction_errors": 0}),
+            ),
+            patch(
+                "k_machine.ui.app.build_model_detail",
+                return_value={
+                    "generated_at": "now",
+                    "kind": "consensus",
+                    "name": "Favorites",
+                    "requested_specs": ["active", "challenger"],
+                    "selected_specs": ["active"],
+                    "missing_specs": ["challenger"],
+                    "line_database": {"selected_lines": 1, "settled_matchups": 1, "unsettled_matchups": 0, "history_quotes": 1},
+                    "bucket_labels": [],
+                    "windows": [],
+                    "pitcher_side_accuracy": {"minimum_sample_size": 3, "eligible_count": 0, "most_accurate": [], "least_accurate": []},
+                    "pitcher_proximity": {"minimum_sample_size": 3, "eligible_count": 0, "most_accurate": [], "least_accurate": []},
+                },
+            ) as detail_mock,
+            patch("k_machine.ui.app.render_template", return_value="ok") as render_mock,
+        ):
+            app = create_app()
+            response = app.test_client().get("/model-details?detail_target=consensus:group_1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(render_mock.call_args.args[0], "model_details.html")
+        self.assertEqual(render_mock.call_args.kwargs["active_page"], "model_details")
+        self.assertEqual(render_mock.call_args.kwargs["model_detail_form"]["target"], "consensus:group_1")
+        self.assertEqual(detail_mock.call_args.kwargs["target_kind"], "consensus")
+        self.assertEqual(detail_mock.call_args.kwargs["target_name"], "Favorites")
 
 
 if __name__ == "__main__":

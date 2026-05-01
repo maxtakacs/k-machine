@@ -1,0 +1,410 @@
+{% extends "base.html" %}
+
+{% block title %}K-Machine Model Details{% endblock %}
+
+{% block body %}
+<main class="page-shell single-column">
+  <section class="hero-panel compact-hero">
+    <p class="eyebrow">Drilldown</p>
+    <h1>Model Details</h1>
+    <p class="hero-copy">
+      Inspect one saved model or one saved consensus at a time, including ATS windows, book-level grading, and pitcher-level accuracy.
+    </p>
+    <div class="meta-strip">
+      <div>
+        <span class="meta-label">Saved specs</span>
+        <strong>{{ saved_specs|length }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Saved consensuses</span>
+        <strong>{{ saved_consensus_groups|length }}</strong>
+      </div>
+      <div>
+        <span class="meta-label">Latest local data</span>
+        <strong>{{ source_max_date|human_date }}</strong>
+      </div>
+    </div>
+  </section>
+
+  <section class="app-panel wide-panel">
+    {% if sync_message %}
+    <section class="sync-banner sync-banner-current" data-banner data-sync-banner="auto-refresh">
+      <div class="sync-banner-copy">
+        <strong>Auto refresh</strong>
+        <p data-sync-banner-text>Saved artifacts are ready for detailed grading.</p>
+      </div>
+      <button class="sync-banner-close" type="button" aria-label="Close auto refresh notice" data-banner-close>
+        <span aria-hidden="true">&times;</span>
+      </button>
+    </section>
+    {% endif %}
+
+    {% if error %}
+    <section class="message error">
+      <strong>Model details error</strong>
+      <p>{{ error }}</p>
+    </section>
+    {% endif %}
+
+    {% if warning %}
+    <section class="message warning">
+      <strong>Model details warning</strong>
+      <p>{{ warning }}</p>
+    </section>
+    {% endif %}
+
+    {% if model_detail_message %}
+    <section class="message">
+      <strong>Model details</strong>
+      <p>{{ model_detail_message }}</p>
+    </section>
+    {% endif %}
+
+    <div class="panel-block no-divider">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Selection</p>
+          <h2>Choose detail view.</h2>
+        </div>
+        <p class="block-copy">
+          One saved model or one saved consensus is shown at a time.
+        </p>
+      </div>
+
+      <form class="model-detail-form slate-form" method="get" action="{{ url_for('model_details_page') }}">
+        <label>
+          <span>Model or consensus</span>
+          <select name="detail_target" {% if not model_detail_target_options %}disabled{% endif %}>
+            {% for option in model_detail_target_options %}
+            <option value="{{ option.value }}" {% if option.value == model_detail_form.target %}selected{% endif %}>
+              {{ option.kind }} · {{ option.label }}
+            </option>
+            {% endfor %}
+          </select>
+        </label>
+        {% if model_detail_target_options %}
+        <p class="table-subtext model-detail-target-help">
+          {% for option in model_detail_target_options %}
+          {% if option.value == model_detail_form.target %}
+          {{ option.description }}
+          {% endif %}
+          {% endfor %}
+        </p>
+        {% else %}
+        <p class="table-subtext model-detail-target-help">No saved models or consensus groups are available yet.</p>
+        {% endif %}
+        <button type="submit" {% if not model_detail_target_options %}disabled{% endif %}>View Details</button>
+      </form>
+    </div>
+
+    {% if model_detail_result %}
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">{{ "Model" if model_detail_result.kind == "spec" else "Consensus" }}</p>
+          <h2>{{ model_detail_result.name }}</h2>
+        </div>
+        <p class="block-copy">
+          {% if model_detail_result.kind == "spec" %}
+          {{ model_detail_result.model_label }} detail windows, ATS edge buckets, and per-book grading.
+          {% else %}
+          Consensus overlap grading, threshold windows, and range buckets using the average edge from the selected models.
+          {% endif %}
+        </p>
+      </div>
+
+      <div class="summary-grid leaderboard-summary-grid">
+        <article>
+          <p class="summary-label">Generated at</p>
+          <strong class="summary-number">{{ model_detail_result.generated_at }}</strong>
+          <p>Current detail snapshot for the selected target.</p>
+        </article>
+        <article>
+          <p class="summary-label">Selected Lines</p>
+          <strong class="summary-number">{{ model_detail_result.line_database.selected_lines }}</strong>
+          <p>Saved matchup-level lines currently available for grading.</p>
+        </article>
+        <article>
+          <p class="summary-label">Settled Matchups</p>
+          <strong class="summary-number">{{ model_detail_result.line_database.settled_matchups }}</strong>
+          <p>Saved lines with final strikeout results in the starter table.</p>
+        </article>
+        <article>
+          <p class="summary-label">Unsettled Matchups</p>
+          <strong class="summary-number">{{ model_detail_result.line_database.unsettled_matchups }}</strong>
+          <p>Saved lines still waiting on actual result rows.</p>
+        </article>
+      </div>
+
+      {% if model_detail_result.kind == "consensus" %}
+      <div class="leaderboard-card-meta model-detail-consensus-meta">
+        <span>Requested specs: {{ model_detail_result.requested_specs|join(', ') }}</span>
+        <span>Loaded specs: {{ model_detail_result.selected_specs|join(', ') if model_detail_result.selected_specs else "none" }}</span>
+        {% if model_detail_result.missing_specs %}
+        <span>Missing specs: {{ model_detail_result.missing_specs|join(', ') }}</span>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Windows</p>
+          <h2>Historical windows.</h2>
+        </div>
+        <p class="block-copy">
+          The same graded windows from the leaderboard, focused on a single target.
+        </p>
+      </div>
+
+      <div class="leaderboard-window-grid">
+        {% for window in model_detail_result.windows %}
+        {% set row = window.summary %}
+        <section class="leaderboard-window leaderboard-window-panel{% if loop.first %} is-primary-open{% endif %}">
+          <div class="block-header leaderboard-window-header">
+            <div>
+              <p class="eyebrow">{{ window.label }}</p>
+              <h2>{{ window.label }} detail.</h2>
+            </div>
+            <p class="leaderboard-window-copy">
+              {% if model_detail_result.kind == "spec" %}
+              {{ row.sample_size }} settled matchups for {{ row.spec_name }}.
+              {% else %}
+              {{ row.sample_size }} consensus overlap rows for {{ row.name }}.
+              {% endif %}
+            </p>
+          </div>
+
+          <div class="leaderboard-card-grid">
+            <article class="leaderboard-card">
+              <div class="leaderboard-card-header">
+                <div>
+                  <p class="summary-label">{{ "Model" if model_detail_result.kind == "spec" else "Consensus" }}</p>
+                  <h3>{{ model_detail_result.name }}</h3>
+                  <p class="table-subtext">
+                    {% if model_detail_result.kind == "spec" %}
+                    {{ row.model_label }} · {{ row.sample_size }} settled matchups
+                    {% else %}
+                    {{ row.selected_specs|join(', ') if row.selected_specs else "No loaded specs" }}
+                    {% endif %}
+                  </p>
+                </div>
+                <div class="leaderboard-card-badge">
+                  {{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }}
+                </div>
+              </div>
+
+              <div class="leaderboard-card-stats">
+                <div>
+                  <span class="summary-label">Record</span>
+                  <strong>{{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</strong>
+                </div>
+                <div>
+                  <span class="summary-label">Graded</span>
+                  <strong>{{ row.graded }}</strong>
+                </div>
+                <div>
+                  <span class="summary-label">Avg Edge</span>
+                  <strong>{{ "%+.2f"|format(row.avg_edge) if row.avg_edge is not none else "n/a" }}</strong>
+                </div>
+                <div>
+                  <span class="summary-label">Avg |Edge|</span>
+                  <strong>{{ "%.2f"|format(row.avg_abs_edge) if row.avg_abs_edge is not none else "n/a" }}</strong>
+                </div>
+              </div>
+
+              <div class="leaderboard-card-meta">
+                <span>Last game: {{ row.last_game_date or "n/a" }}</span>
+                {% if model_detail_result.kind == "spec" %}
+                <span>Prediction errors: {{ row.prediction_errors }}</span>
+                {% else %}
+                <span>Over consensus: {{ row.over_count }}</span>
+                <span>Under consensus: {{ row.under_count }}</span>
+                {% endif %}
+              </div>
+
+              {% if model_detail_result.kind == "spec" %}
+              <div class="leaderboard-bucket-grid">
+                {% for bucket_label in model_detail_result.bucket_labels %}
+                {% set bucket = row.buckets[bucket_label] %}
+                <article class="leaderboard-bucket{% if bucket.eligible %} has-data{% endif %}">
+                  <span class="summary-label">{{ bucket_label }}</span>
+                  <strong>{{ bucket.wins }}-{{ bucket.losses }}-{{ bucket.pushes }}</strong>
+                  <p>{{ "%.1f%%"|format(bucket.win_rate * 100) if bucket.win_rate is not none else "n/a" }} · {{ bucket.eligible }} eligible</p>
+                </article>
+                {% endfor %}
+              </div>
+
+              {% if row.book_rows %}
+              <details class="book-breakdown leaderboard-book-breakdown">
+                <summary>Per-book ATS</summary>
+                <div class="leaderboard-book-grid">
+                  {% for book in row.book_rows %}
+                  <article class="leaderboard-book-card">
+                    <p class="summary-label">{{ book.bookmaker_title }}</p>
+                    <strong>{{ "%.1f%%"|format(book.win_rate * 100) if book.win_rate is not none else "n/a" }}</strong>
+                    <p>{{ book.wins }}-{{ book.losses }}-{{ book.pushes }} · {{ book.sample_size }} matchups</p>
+                    <p class="table-subtext">
+                      Avg edge {{ "%+.2f"|format(book.avg_edge) if book.avg_edge is not none else "n/a" }}
+                      · Last game {{ book.last_game_date or "n/a" }}
+                    </p>
+                  </article>
+                  {% endfor %}
+                </div>
+              </details>
+              {% endif %}
+              {% else %}
+              {% if row.missing_specs %}
+              <p class="table-subtext leaderboard-missing-specs">Missing specs: {{ row.missing_specs|join(', ') }}</p>
+              {% endif %}
+
+              <div class="leaderboard-threshold-grid">
+                {% for threshold in row.thresholds %}
+                <article class="leaderboard-bucket{% if threshold.eligible %} has-data{% endif %}">
+                  <span class="summary-label">{{ threshold.label }}</span>
+                  <strong>{{ threshold.wins }}-{{ threshold.losses }}-{{ threshold.pushes }}</strong>
+                  <p>{{ "%.1f%%"|format(threshold.win_rate * 100) if threshold.win_rate is not none else "n/a" }} · {{ threshold.eligible }} eligible</p>
+                </article>
+                {% endfor %}
+              </div>
+
+              <div class="leaderboard-bucket-grid">
+                {% for bucket_label in model_detail_result.bucket_labels %}
+                {% set bucket = row.buckets[bucket_label] %}
+                <article class="leaderboard-bucket{% if bucket.eligible %} has-data{% endif %}">
+                  <span class="summary-label">{{ bucket_label }}</span>
+                  <strong>{{ bucket.wins }}-{{ bucket.losses }}-{{ bucket.pushes }}</strong>
+                  <p>{{ "%.1f%%"|format(bucket.win_rate * 100) if bucket.win_rate is not none else "n/a" }} · {{ bucket.eligible }} eligible</p>
+                </article>
+                {% endfor %}
+              </div>
+              {% endif %}
+            </article>
+          </div>
+        </section>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Pitcher ATS</p>
+          <h2>Side accuracy by pitcher.</h2>
+        </div>
+        <p class="block-copy">
+          Pitchers with at least {{ model_detail_result.pitcher_side_accuracy.minimum_sample_size }} lined predictions are eligible.
+        </p>
+      </div>
+
+      {% if not model_detail_result.pitcher_side_accuracy.eligible_count %}
+      <section class="message compact-message">
+        <strong>No eligible pitchers yet</strong>
+        <p>The selected target has not logged three lined predictions for any single pitcher.</p>
+      </section>
+      {% else %}
+      <div class="leaderboard-card-grid model-detail-pitcher-grid">
+        <section class="leaderboard-card">
+          <div class="leaderboard-card-header">
+            <div>
+              <p class="summary-label">Most Accurate</p>
+              <h3>Best ATS pitchers</h3>
+            </div>
+          </div>
+          <div class="model-detail-ranking-list">
+            {% for row in model_detail_result.pitcher_side_accuracy.most_accurate[:20] %}
+            <article class="leaderboard-book-card">
+              <p class="summary-label">Rank {{ loop.index }}</p>
+              <strong>{{ row.pitcher }}</strong>
+              <p>{{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }} · {{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</p>
+              <p class="table-subtext">{{ row.sample_size }} lined predictions · Avg edge {{ "%+.2f"|format(row.avg_edge) if row.avg_edge is not none else "n/a" }} · Avg miss {{ "%.2f"|format(row.avg_abs_error) }}</p>
+            </article>
+            {% endfor %}
+          </div>
+        </section>
+
+        <section class="leaderboard-card">
+          <div class="leaderboard-card-header">
+            <div>
+              <p class="summary-label">Least Accurate</p>
+              <h3>Worst ATS pitchers</h3>
+            </div>
+          </div>
+          <div class="model-detail-ranking-list">
+            {% for row in model_detail_result.pitcher_side_accuracy.least_accurate[:20] %}
+            <article class="leaderboard-book-card">
+              <p class="summary-label">Rank {{ loop.index }}</p>
+              <strong>{{ row.pitcher }}</strong>
+              <p>{{ "%.1f%%"|format(row.win_rate * 100) if row.win_rate is not none else "n/a" }} · {{ row.wins }}-{{ row.losses }}-{{ row.pushes }}</p>
+              <p class="table-subtext">{{ row.sample_size }} lined predictions · Avg edge {{ "%+.2f"|format(row.avg_edge) if row.avg_edge is not none else "n/a" }} · Avg miss {{ "%.2f"|format(row.avg_abs_error) }}</p>
+            </article>
+            {% endfor %}
+          </div>
+        </section>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="panel-block">
+      <div class="block-header">
+        <div>
+          <p class="eyebrow">Pitcher Proximity</p>
+          <h2>Strikeout proximity by pitcher.</h2>
+        </div>
+        <p class="block-copy">
+          Ranked by average absolute distance between the prediction and the actual strikeout total.
+        </p>
+      </div>
+
+      {% if not model_detail_result.pitcher_proximity.eligible_count %}
+      <section class="message compact-message">
+        <strong>No eligible pitchers yet</strong>
+        <p>The selected target has not logged three settled lined predictions for any single pitcher.</p>
+      </section>
+      {% else %}
+      <div class="leaderboard-card-grid model-detail-pitcher-grid">
+        <section class="leaderboard-card">
+          <div class="leaderboard-card-header">
+            <div>
+              <p class="summary-label">Most Accurate</p>
+              <h3>Closest to actual</h3>
+            </div>
+          </div>
+          <div class="model-detail-ranking-list">
+            {% for row in model_detail_result.pitcher_proximity.most_accurate[:20] %}
+            <article class="leaderboard-book-card">
+              <p class="summary-label">Rank {{ loop.index }}</p>
+              <strong>{{ row.pitcher }}</strong>
+              <p>Avg miss {{ "%.2f"|format(row.avg_abs_error) }} · Avg bias {{ "%+.2f"|format(row.avg_signed_error) }}</p>
+              <p class="table-subtext">{{ row.sample_size }} lined predictions · Pred {{ "%.2f"|format(row.avg_predicted_strikeouts) }} · Actual {{ "%.2f"|format(row.avg_actual_strikeouts) }}</p>
+            </article>
+            {% endfor %}
+          </div>
+        </section>
+
+        <section class="leaderboard-card">
+          <div class="leaderboard-card-header">
+            <div>
+              <p class="summary-label">Least Accurate</p>
+              <h3>Farthest from actual</h3>
+            </div>
+          </div>
+          <div class="model-detail-ranking-list">
+            {% for row in model_detail_result.pitcher_proximity.least_accurate[:20] %}
+            <article class="leaderboard-book-card">
+              <p class="summary-label">Rank {{ loop.index }}</p>
+              <strong>{{ row.pitcher }}</strong>
+              <p>Avg miss {{ "%.2f"|format(row.avg_abs_error) }} · Avg bias {{ "%+.2f"|format(row.avg_signed_error) }}</p>
+              <p class="table-subtext">{{ row.sample_size }} lined predictions · Pred {{ "%.2f"|format(row.avg_predicted_strikeouts) }} · Actual {{ "%.2f"|format(row.avg_actual_strikeouts) }}</p>
+            </article>
+            {% endfor %}
+          </div>
+        </section>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

@@ -465,6 +465,7 @@ What it computes:
 Why it exists:
 
 - Grades saved specs using the permanent line database and archived predictions.
+- Also powers the `/model-details` single-target drilldown for saved specs and saved consensus groups.
 
 Important behavior:
 
@@ -477,6 +478,7 @@ Important behavior:
 - The UI auto-grades every trained saved spec on `/leaderboard` again. The page is kept manageable with collapsible line-database, consensus, and per-window result sections instead of hiding models from the default leaderboard.
 - Normal leaderboard page loads use raw archive rows only as cached prediction inputs and do not resettle the archive; archive settlement remains part of the archive review and explicit leaderboard sync flows.
 - Supports saved consensus groups and selected consensus sets.
+- Exposes the richer raw ATS record path used by the model-details page for pitcher-level ATS and strikeout-proximity rankings.
 - Produces all-time, 30-day, 7-day, and 1-day style windows in the UI.
 
 ### `src/k_machine/odds/consensus_groups.py`
@@ -607,6 +609,7 @@ Why it exists:
 Why it is large:
 
 - It handles page rendering, form parsing, flash state, settings state, saved-spec operations, export actions, archive persistence, leaderboard session state, and automation configuration.
+- It also owns the Today-page runner and the model-details dropdown drilldown route.
 
 Important design note:
 
@@ -631,6 +634,8 @@ Pages implemented:
   - Daily slate preview and full-slate projection workflow.
 - `today.html`
   - Current-day exact slate board with cached strikeout-line cards and a runner for one trained spec or one saved consensus group that allows partial line coverage and only retries a live pull when the day has zero saved lines.
+- `model_details.html`
+  - Single-target saved-model or saved-consensus drilldown page that reuses leaderboard-style windows and adds pitcher-level ATS and strikeout-proximity rankings.
 - `tuner.html`
   - Model tuner and saved-spec manager.
 - `automation.html`
@@ -757,6 +762,7 @@ Primary GET pages:
 
 - `/`
 - `/today`
+- `/model-details`
 - `/slate`
 - `/model-tuner`
 - `/automation`
@@ -880,13 +886,13 @@ Important constraint:
 The test suite is narrow but targeted. Current test files cover:
 
 - `tests/test_ui_app.py`
-  - leaderboard/UI runtime-refresh behavior, session-driven consensus handling, and the Today-page lined-slate execution flow
+  - leaderboard/UI runtime-refresh behavior, session-driven consensus handling, the Today-page lined-slate execution flow, and the model-details target-selection route
 - `tests/test_automation_line_pull.py`
   - daily line pull default behavior
 - `tests/test_consensus_groups.py`
   - save/delete/duplicate-name handling for consensus groups
 - `tests/test_leaderboard.py`
-  - archived-vs-recomputed leaderboard grading behavior
+  - archived-vs-recomputed leaderboard grading behavior plus single-target model-detail and consensus-detail drilldowns
 - `tests/test_lineup_service.py`
   - projected lineup generation, partial-month cache resolution, same-hand game logic, replacement logic
 - `tests/test_odds_service.py`

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from k_machine.odds.leaderboard import build_ats_leaderboard, summarize_ats_line_database
+from k_machine.odds.leaderboard import build_ats_leaderboard, build_model_detail, summarize_ats_line_database
 
 
 class LeaderboardBookBreakdownTests(unittest.TestCase):
@@ -651,6 +651,106 @@ class LeaderboardBookBreakdownTests(unittest.TestCase):
         self.assertEqual(yesterday_window["label"], "Yesterday's Results")
         self.assertEqual(yesterday_window["rows"][0]["sample_size"], 1)
         self.assertEqual(yesterday_window["rows"][0]["wins"], 1)
+
+    def test_build_model_detail_ranks_pitchers_for_single_spec(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {"player_name": "Ace One", "batting_team": "BOS", "home_start": False, "game_date": pd.Timestamp("2025-09-20"), "strikeouts": 8},
+                {"player_name": "Ace One", "batting_team": "BOS", "home_start": False, "game_date": pd.Timestamp("2025-09-21"), "strikeouts": 7},
+                {"player_name": "Ace One", "batting_team": "BOS", "home_start": False, "game_date": pd.Timestamp("2025-09-22"), "strikeouts": 9},
+                {"player_name": "Wild Two", "batting_team": "NYY", "home_start": True, "game_date": pd.Timestamp("2025-09-20"), "strikeouts": 3},
+                {"player_name": "Wild Two", "batting_team": "NYY", "home_start": True, "game_date": pd.Timestamp("2025-09-21"), "strikeouts": 4},
+                {"player_name": "Wild Two", "batting_team": "NYY", "home_start": True, "game_date": pd.Timestamp("2025-09-22"), "strikeouts": 2},
+            ]
+        )
+        selected_lines = [
+            {"game_date": "2025-09-20", "pitcher": "Ace One", "opponent_team": "BOS", "home_start": False, "line": 6.5, "bookmakers": []},
+            {"game_date": "2025-09-21", "pitcher": "Ace One", "opponent_team": "BOS", "home_start": False, "line": 6.5, "bookmakers": []},
+            {"game_date": "2025-09-22", "pitcher": "Ace One", "opponent_team": "BOS", "home_start": False, "line": 7.5, "bookmakers": []},
+            {"game_date": "2025-09-20", "pitcher": "Wild Two", "opponent_team": "NYY", "home_start": True, "line": 4.5, "bookmakers": []},
+            {"game_date": "2025-09-21", "pitcher": "Wild Two", "opponent_team": "NYY", "home_start": True, "line": 4.5, "bookmakers": []},
+            {"game_date": "2025-09-22", "pitcher": "Wild Two", "opponent_team": "NYY", "home_start": True, "line": 3.5, "bookmakers": []},
+        ]
+
+        def fake_predict_matchup(*, pitcher: str, game_date: pd.Timestamp | None = None, matchup_date: pd.Timestamp | None = None, **_: object) -> dict[str, float]:
+            target_date = pd.to_datetime(matchup_date or game_date).strftime("%Y-%m-%d")
+            predictions = {
+                ("Ace One", "2025-09-20"): 7.6,
+                ("Ace One", "2025-09-21"): 7.1,
+                ("Ace One", "2025-09-22"): 8.0,
+                ("Wild Two", "2025-09-20"): 5.2,
+                ("Wild Two", "2025-09-21"): 5.0,
+                ("Wild Two", "2025-09-22"): 4.4,
+            }
+            return {"predicted_strikeouts": predictions[(pitcher, target_date)]}
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup", side_effect=fake_predict_matchup),
+        ):
+            result = build_model_detail(
+                starts=starts,
+                model_bundles={"active": (object(), {"model_type": "hist_gradient_boosting_poisson"})},
+                target_kind="spec",
+                target_name="active",
+                target_spec_names=["active"],
+                requested_spec_names=["active"],
+                recompute_missing_predictions=True,
+            )
+
+        self.assertEqual(result["kind"], "spec")
+        self.assertEqual(result["pitcher_side_accuracy"]["most_accurate"][0]["pitcher"], "Ace One")
+        self.assertEqual(result["pitcher_side_accuracy"]["least_accurate"][0]["pitcher"], "Wild Two")
+        self.assertEqual(result["pitcher_proximity"]["most_accurate"][0]["pitcher"], "Ace One")
+        self.assertEqual(result["pitcher_proximity"]["least_accurate"][0]["pitcher"], "Wild Two")
+
+    def test_build_model_detail_uses_average_consensus_edge_for_buckets(self) -> None:
+        starts = pd.DataFrame(
+            [
+                {"player_name": "Max Fried", "batting_team": "SF", "home_start": False, "game_date": pd.Timestamp("2025-09-28"), "strikeouts": 8},
+            ]
+        )
+        selected_lines = [
+            {
+                "game_date": "2025-09-28",
+                "pitcher": "Max Fried",
+                "opponent_team": "SF",
+                "home_start": False,
+                "line": 6.5,
+                "bookmakers": [],
+            }
+        ]
+
+        def fake_predict_matchup(*, pitcher: str, model: object, **_: object) -> dict[str, float]:
+            predictions = {
+                ("spec_a", "Max Fried"): 7.1,
+                ("spec_b", "Max Fried"): 8.7,
+            }
+            return {"predicted_strikeouts": predictions[(str(model), pitcher)]}
+
+        with (
+            patch("k_machine.odds.leaderboard.load_selected_lines", return_value=selected_lines),
+            patch("k_machine.odds.leaderboard.load_line_history", return_value=[]),
+            patch("k_machine.odds.leaderboard.predict_matchup", side_effect=fake_predict_matchup),
+        ):
+            result = build_model_detail(
+                starts=starts,
+                model_bundles={
+                    "spec_a": ("spec_a", {"model_type": "hist_gradient_boosting_poisson"}),
+                    "spec_b": ("spec_b", {"model_type": "hist_gradient_boosting_poisson"}),
+                },
+                target_kind="consensus",
+                target_name="Pair",
+                target_spec_names=["spec_a", "spec_b"],
+                requested_spec_names=["spec_a", "spec_b"],
+                target_group_id="group_1",
+                recompute_missing_predictions=True,
+            )
+
+        summary = result["windows"][0]["summary"]
+        self.assertEqual(summary["buckets"]["1.01-2.00"]["eligible"], 1)
+        self.assertEqual(summary["buckets"]["0.51-1.00"]["eligible"], 0)
 
 
 if __name__ == "__main__":

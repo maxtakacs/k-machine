@@ -53,6 +53,7 @@ from k_machine.odds.consensus_groups import (
     save_consensus_group,
 )
 from k_machine.odds.leaderboard import build_ats_leaderboard, summarize_ats_line_database
+from k_machine.odds.leaderboard import build_model_detail
 from k_machine.odds.service import (
     build_matchup_line_context,
     find_cached_line_summary,
@@ -530,6 +531,71 @@ def create_app() -> Flask:
         context["leaderboard_result"] = leaderboard_result
         return leaderboard_result
 
+    def load_model_detail_bundles(spec_names: list[str]) -> tuple[dict[str, tuple[object, dict]], list[str]]:
+        model_bundles: dict[str, tuple[object, dict]] = {}
+        unavailable_specs: list[str] = []
+        for spec_name in spec_names:
+            spec = load_spec(spec_name)
+            model_type = normalize_model_type(spec.get("model_type", DEFAULT_MODEL_TYPE))
+            model_path, metadata_path = spec_model_artifact_paths(spec_name, model_type)
+            if spec_name == app_state.active_spec_name:
+                model_bundles[spec_name] = (app_state.active_model, app_state.active_metadata)
+                continue
+            if not model_path.exists() or not metadata_path.exists():
+                unavailable_specs.append(spec_name)
+                continue
+            try:
+                model_bundles[spec_name] = load_model_bundle(model_path, metadata_path)
+            except FileNotFoundError:
+                unavailable_specs.append(spec_name)
+        return model_bundles, unavailable_specs
+
+    def populate_model_detail_result(context: dict) -> dict | None:
+        target = resolve_model_detail_target(context, context["model_detail_form"]["target"])
+        model_bundles, unavailable_specs = load_model_detail_bundles(target["available_spec_names"])
+        target["available_spec_names"] = [spec_name for spec_name in target["available_spec_names"] if spec_name in model_bundles]
+        if target["kind"] == "spec" and not target["available_spec_names"]:
+            context["warning"] = (
+                f"{target['name']} does not currently have a trained artifact available for detailed grading."
+            )
+            return None
+
+        archive_rows = load_prediction_archive()
+        if target["available_spec_names"]:
+            backfilled_rows, backfill_counts = backfill_prediction_archive_rows_for_lines(
+                starts=app_state.starts,
+                model_bundles=model_bundles,
+                spec_names=target["available_spec_names"],
+                rows=archive_rows,
+            )
+            if backfilled_rows:
+                persist_prediction_archive_rows(starts=app_state.starts, new_rows=backfilled_rows)
+                archive_rows = load_prediction_archive()
+                created_predictions = int(backfill_counts["created_rows"])
+                context["model_detail_message"] = (
+                    f"Backfilled {created_predictions} missing historical prediction"
+                    f"{'' if created_predictions == 1 else 's'} for the selected detail view."
+                )
+
+        detail_result = build_model_detail(
+            starts=app_state.starts,
+            model_bundles=model_bundles,
+            target_kind=target["kind"],
+            target_name=target["name"],
+            target_spec_names=target["available_spec_names"],
+            requested_spec_names=target["requested_spec_names"],
+            target_group_id=target.get("group_id"),
+            archive_rows=archive_rows,
+            recompute_missing_predictions=False,
+        )
+        context["model_detail_result"] = detail_result
+        if unavailable_specs and target["kind"] == "consensus":
+            unavailable_label = ", ".join(unavailable_specs)
+            context["warning"] = (
+                f"Some consensus specs do not currently have trained artifacts available: {unavailable_label}."
+            )
+        return detail_result
+
     def base_context() -> dict:
         active_spec = load_spec()
         active_model_type = normalize_model_type(active_spec.get("model_type", DEFAULT_MODEL_TYPE))
@@ -551,6 +617,8 @@ def create_app() -> Flask:
         leaderboard_flash_messages = consume_leaderboard_flash_messages()
         today_target_options = build_today_run_options(saved_specs, saved_consensus_groups)
         default_today_target = today_target_options[0]["value"] if today_target_options else ""
+        model_detail_target_options = build_model_detail_target_options(saved_specs, saved_consensus_groups)
+        default_detail_target = default_model_detail_target(model_detail_target_options)
         return {
             "pitchers": app_state.pitchers,
             "teams": app_state.teams,
@@ -592,6 +660,12 @@ def create_app() -> Flask:
             "today_result": None,
             "today_message": None,
             "today_pick_export": None,
+            "model_detail_form": {
+                "target": default_detail_target,
+            },
+            "model_detail_target_options": model_detail_target_options,
+            "model_detail_result": None,
+            "model_detail_message": None,
             "backtest_form": {
                 "date_from": app_state.source_max_date.strftime("%Y-%m-%d"),
                 "date_to": app_state.source_max_date.strftime("%Y-%m-%d"),
@@ -683,6 +757,11 @@ def create_app() -> Flask:
         payload = dict(context)
         payload["active_page"] = "today"
         return render_template("today.html", **payload)
+
+    def render_model_detail(context: dict) -> str:
+        payload = dict(context)
+        payload["active_page"] = "model_details"
+        return render_template("model_details.html", **payload)
 
     def render_leaderboard(context: dict) -> str:
         payload = dict(context)
@@ -793,6 +872,39 @@ def create_app() -> Flask:
             )
         return options
 
+    def build_model_detail_target_options(saved_specs: list[dict], saved_consensus_groups: list[dict]) -> list[dict]:
+        options: list[dict] = []
+        trained_spec_names = {str(spec["name"]) for spec in saved_specs if bool(spec.get("has_trained_model"))}
+        for spec in saved_specs:
+            model_type = str(spec.get("model_type", DEFAULT_MODEL_TYPE))
+            model_label = MODEL_CATALOG.get(model_type, {}).get("label", model_type)
+            trained = bool(spec.get("has_trained_model"))
+            options.append(
+                {
+                    "value": f"spec:{spec['name']}",
+                    "label": str(spec["name"]),
+                    "kind": "Model",
+                    "description": (
+                        f"{model_label} · {spec.get('feature_count', 0)} features"
+                        f"{'' if trained else ' · no trained artifact'}"
+                    ),
+                    "available": trained,
+                }
+            )
+        for group in saved_consensus_groups:
+            requested_spec_names = [str(spec_name) for spec_name in group.get("spec_names", []) if str(spec_name).strip()]
+            available_spec_names = [spec_name for spec_name in requested_spec_names if spec_name in trained_spec_names]
+            options.append(
+                {
+                    "value": f"consensus:{group['id']}",
+                    "label": str(group["name"]),
+                    "kind": "Consensus",
+                    "description": ", ".join(requested_spec_names),
+                    "available": len(available_spec_names) >= 2,
+                }
+            )
+        return options
+
     def resolve_today_run_target(context: dict, target_value: str) -> tuple[str, list[str], str]:
         normalized_value = str(target_value or "").strip()
         saved_specs = {str(spec["name"]): spec for spec in trained_today_specs(context["saved_specs"])}
@@ -812,6 +924,53 @@ def create_app() -> Flask:
                 raise ValueError("The selected consensus group is missing one or more trained saved specs.")
             return normalized_value, group_spec_names, str(group.get("name") or "Consensus")
         raise ValueError("Choose a model or saved consensus group before running Today.")
+
+    def default_model_detail_target(options: list[dict]) -> str:
+        if not options:
+            return ""
+        first_available = next((option["value"] for option in options if option.get("available")), None)
+        return str(first_available or options[0]["value"])
+
+    def resolve_model_detail_target(context: dict, target_value: str) -> dict:
+        normalized_value = str(target_value or "").strip()
+        if not normalized_value:
+            raise ValueError("Choose a model or consensus to view.")
+        spec_lookup = context["saved_spec_lookup"]
+        group_lookup = {str(group["id"]): group for group in context["saved_consensus_groups"]}
+        if normalized_value.startswith("spec:"):
+            spec_name = normalized_value.split(":", 1)[1].strip()
+            spec = spec_lookup.get(spec_name)
+            if spec is None:
+                raise ValueError("The selected model could not be found.")
+            return {
+                "kind": "spec",
+                "value": normalized_value,
+                "name": spec_name,
+                "requested_spec_names": [spec_name],
+                "available_spec_names": ([spec_name] if bool(spec.get("has_trained_model")) else []),
+                "description": f"Model · {spec_name}",
+            }
+        if normalized_value.startswith("consensus:"):
+            group_id = normalized_value.split(":", 1)[1].strip()
+            group = group_lookup.get(group_id)
+            if group is None:
+                raise ValueError("The selected consensus could not be found.")
+            requested_spec_names = [str(spec_name) for spec_name in group.get("spec_names", []) if str(spec_name).strip()]
+            available_spec_names = [
+                spec_name
+                for spec_name in requested_spec_names
+                if bool(spec_lookup.get(spec_name, {}).get("has_trained_model"))
+            ]
+            return {
+                "kind": "consensus",
+                "value": normalized_value,
+                "name": str(group.get("name") or "Consensus"),
+                "group_id": group_id,
+                "requested_spec_names": requested_spec_names,
+                "available_spec_names": available_spec_names,
+                "description": f"Consensus · {str(group.get('name') or 'Consensus')}",
+            }
+        raise ValueError("Choose a valid model or consensus to view.")
 
     def populate_today_preview(context: dict) -> dict:
         preview = preview_daily_slate(
@@ -1088,6 +1247,19 @@ def create_app() -> Flask:
     @app.get("/")
     def index() -> str:
         return render_home(base_context())
+
+    @app.get("/model-details")
+    def model_details_page() -> str:
+        context = base_context()
+        context["model_detail_form"] = {
+            "target": request.args.get("detail_target", context["model_detail_form"]["target"]).strip(),
+        }
+        try:
+            if context["model_detail_target_options"]:
+                populate_model_detail_result(context)
+        except Exception as exc:  # noqa: BLE001
+            context["error"] = str(exc)
+        return render_model_detail(context)
 
     @app.get("/today")
     def today_page() -> str:

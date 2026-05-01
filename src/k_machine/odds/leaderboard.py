@@ -177,6 +177,9 @@ def _record_from_prediction(
     game_date: pd.Timestamp,
     pitcher: str,
     opponent_team: str,
+    predicted_strikeouts: float,
+    actual_strikeouts: float,
+    line_value: float,
     comparison: dict,
 ) -> dict:
     return {
@@ -184,10 +187,15 @@ def _record_from_prediction(
         "game_date": game_date,
         "pitcher": pitcher,
         "opponent_team": opponent_team,
+        "predicted_strikeouts": float(predicted_strikeouts),
+        "actual_strikeouts": float(actual_strikeouts),
+        "line": float(line_value),
         "predicted_side": comparison["predicted_side"],
         "predicted_edge": float(comparison["predicted_edge"]),
         "ats_outcome": comparison["ats_outcome"],
         "edge_bucket": classify_edge_bucket(float(comparison["predicted_edge"])),
+        "abs_error": abs(float(predicted_strikeouts) - float(actual_strikeouts)),
+        "signed_error": float(predicted_strikeouts) - float(actual_strikeouts),
     }
 
 
@@ -429,11 +437,24 @@ def _build_consensus_overlap_records(
             {
                 "matchup_id": matchup_id,
                 "game_date": records[0]["game_date"],
+                "pitcher": records[0]["pitcher"],
+                "opponent_team": records[0]["opponent_team"],
+                "line": float(records[0]["line"]),
                 "predicted_side": predicted_side,
                 "ats_outcome": records[0]["ats_outcome"],
                 "consensus_edge": float(sum(float(record["predicted_edge"]) for record in records) / len(records)),
                 "consensus_abs_edge": float(sum(abs(float(record["predicted_edge"])) for record in records) / len(records)),
                 "min_abs_edge": float(min(abs(float(record["predicted_edge"])) for record in records)),
+                "predicted_strikeouts": float(
+                    sum(float(record["predicted_strikeouts"]) for record in records) / len(records)
+                ),
+                "actual_strikeouts": float(records[0]["actual_strikeouts"]),
+                "abs_error": abs(
+                    float(sum(float(record["predicted_strikeouts"]) for record in records) / len(records))
+                    - float(records[0]["actual_strikeouts"])
+                ),
+                "signed_error": float(sum(float(record["predicted_strikeouts"]) for record in records) / len(records))
+                - float(records[0]["actual_strikeouts"]),
             }
         )
     return overlap_records
@@ -478,6 +499,172 @@ def _build_consensus_windows(
             }
         )
     return windows
+
+
+def _consensus_bucket_summary(
+    records: list[dict],
+    *,
+    edge_field: str,
+) -> dict[str, dict[str, float | int | None]]:
+    buckets = _empty_bucket_payload()
+    for record in records:
+        bucket_label = classify_edge_bucket(float(record.get(edge_field, 0.0)))
+        if bucket_label is None:
+            continue
+        bucket = buckets[bucket_label]
+        bucket["eligible"] += 1
+        if record["ats_outcome"] == "win":
+            bucket["wins"] += 1
+            bucket["graded"] += 1
+        elif record["ats_outcome"] == "loss":
+            bucket["losses"] += 1
+            bucket["graded"] += 1
+        elif record["ats_outcome"] == "push":
+            bucket["pushes"] += 1
+    for bucket in buckets.values():
+        graded_bucket = int(bucket["graded"])
+        bucket["win_rate"] = float(bucket["wins"] / graded_bucket) if graded_bucket else None
+    return buckets
+
+
+def _filter_records_for_window(
+    records: list[dict],
+    *,
+    as_of_date: pd.Timestamp,
+    days: int | None,
+    end_offset_days: int | None = None,
+) -> list[dict]:
+    return [
+        record
+        for record in records
+        if _within_window(
+            record["game_date"],
+            as_of_date=as_of_date,
+            days=days,
+            end_offset_days=end_offset_days,
+        )
+    ]
+
+
+def _rank_pitcher_ats_rows(records: list[dict], *, minimum_sample_size: int = 3) -> dict[str, list[dict]]:
+    grouped: dict[str, list[dict]] = {}
+    for record in records:
+        grouped.setdefault(str(record["pitcher"]), []).append(record)
+
+    rows: list[dict] = []
+    for pitcher, pitcher_records in grouped.items():
+        sample_size = len(pitcher_records)
+        if sample_size < minimum_sample_size:
+            continue
+        wins = sum(1 for record in pitcher_records if record["ats_outcome"] == "win")
+        losses = sum(1 for record in pitcher_records if record["ats_outcome"] == "loss")
+        pushes = sum(1 for record in pitcher_records if record["ats_outcome"] == "push")
+        graded = wins + losses
+        avg_edge = float(sum(float(record["predicted_edge"]) for record in pitcher_records) / sample_size)
+        avg_abs_edge = float(sum(abs(float(record["predicted_edge"])) for record in pitcher_records) / sample_size)
+        avg_abs_error = float(sum(float(record["abs_error"]) for record in pitcher_records) / sample_size)
+        last_game_date = max((record["game_date"] for record in pitcher_records), default=None)
+        rows.append(
+            {
+                "pitcher": pitcher,
+                "sample_size": sample_size,
+                "graded": graded,
+                "wins": wins,
+                "losses": losses,
+                "pushes": pushes,
+                "win_rate": float(wins / graded) if graded else None,
+                "avg_edge": avg_edge,
+                "avg_abs_edge": avg_abs_edge,
+                "avg_abs_error": avg_abs_error,
+                "last_game_date": (
+                    pd.to_datetime(last_game_date).strftime("%Y-%m-%d") if last_game_date is not None else None
+                ),
+            }
+        )
+
+    best_rows = sorted(
+        rows,
+        key=lambda row: (
+            row["win_rate"] is None,
+            -(row["win_rate"] or 0.0),
+            -int(row["graded"]),
+            -int(row["sample_size"]),
+            float(row["avg_abs_error"]),
+            str(row["pitcher"]),
+        ),
+    )
+    worst_rows = sorted(
+        rows,
+        key=lambda row: (
+            row["win_rate"] is None,
+            (row["win_rate"] or 1.0),
+            -int(row["graded"]),
+            -int(row["sample_size"]),
+            -float(row["avg_abs_error"]),
+            str(row["pitcher"]),
+        ),
+    )
+    return {
+        "minimum_sample_size": minimum_sample_size,
+        "eligible_count": len(rows),
+        "most_accurate": best_rows,
+        "least_accurate": worst_rows,
+    }
+
+
+def _rank_pitcher_proximity_rows(records: list[dict], *, minimum_sample_size: int = 3) -> dict[str, list[dict]]:
+    grouped: dict[str, list[dict]] = {}
+    for record in records:
+        grouped.setdefault(str(record["pitcher"]), []).append(record)
+
+    rows: list[dict] = []
+    for pitcher, pitcher_records in grouped.items():
+        sample_size = len(pitcher_records)
+        if sample_size < minimum_sample_size:
+            continue
+        avg_abs_error = float(sum(float(record["abs_error"]) for record in pitcher_records) / sample_size)
+        avg_signed_error = float(sum(float(record["signed_error"]) for record in pitcher_records) / sample_size)
+        avg_predicted = float(sum(float(record["predicted_strikeouts"]) for record in pitcher_records) / sample_size)
+        avg_actual = float(sum(float(record["actual_strikeouts"]) for record in pitcher_records) / sample_size)
+        last_game_date = max((record["game_date"] for record in pitcher_records), default=None)
+        rows.append(
+            {
+                "pitcher": pitcher,
+                "sample_size": sample_size,
+                "avg_abs_error": avg_abs_error,
+                "avg_signed_error": avg_signed_error,
+                "avg_predicted_strikeouts": avg_predicted,
+                "avg_actual_strikeouts": avg_actual,
+                "last_game_date": (
+                    pd.to_datetime(last_game_date).strftime("%Y-%m-%d") if last_game_date is not None else None
+                ),
+            }
+        )
+
+    best_rows = sorted(
+        rows,
+        key=lambda row: (
+            float(row["avg_abs_error"]),
+            abs(float(row["avg_signed_error"])),
+            -int(row["sample_size"]),
+            str(row["pitcher"]),
+        ),
+    )
+    worst_rows = sorted(
+        rows,
+        key=lambda row: (
+            -float(row["avg_abs_error"]),
+            -abs(float(row["avg_signed_error"])),
+            -int(row["sample_size"]),
+            str(row["pitcher"]),
+        ),
+    )
+    return {
+        "minimum_sample_size": minimum_sample_size,
+        "eligible_count": len(rows),
+        "most_accurate": best_rows,
+        "least_accurate": worst_rows,
+    }
 
 
 def _build_saved_consensus_windows(
@@ -527,18 +714,16 @@ def _build_saved_consensus_windows(
     return rows_by_window
 
 
-def build_ats_leaderboard(
+def _collect_leaderboard_prediction_sets(
     *,
     starts: pd.DataFrame,
     model_bundles: dict[str, tuple[object, dict]],
     spec_names: list[str],
-    consensus_spec_names: list[str] | None = None,
-    saved_consensus_groups: list[dict] | None = None,
     archive_rows: list[dict] | None = None,
     evaluation_rows: list[dict] | None = None,
     line_database: dict[str, int] | None = None,
     recompute_missing_predictions: bool = True,
-) -> dict:
+) -> tuple[dict[str, int], dict[str, list[dict]], dict[str, list[dict]], dict[str, int]]:
     resolved_evaluation_rows = evaluation_rows
     resolved_line_database = line_database
     if resolved_evaluation_rows is None or resolved_line_database is None:
@@ -549,25 +734,9 @@ def build_ats_leaderboard(
             selected_lines=selected_lines,
             line_history=line_history,
         )
-    if not spec_names:
-        return {
-            "generated_at": _generated_at(),
-            "line_database": resolved_line_database,
-            "bucket_labels": _bucket_labels(),
-            "consensus": {
-                "selected_specs": [],
-                "windows": [],
-            },
-            "saved_consensuses": {
-                "windows": [],
-            },
-            "windows": [],
-        }
-    today = pd.Timestamp.today().normalize()
-    selected_consensus_specs = _consensus_spec_names(spec_names, consensus_spec_names)
+
     archived_predictions = _archive_rows_by_spec_matchup(archive_rows or [])
     prepared_prediction_inputs_cache: dict[tuple, dict] = {}
-
     spec_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
     spec_book_records: dict[str, list[dict]] = {spec_name: [] for spec_name in spec_names}
     prediction_errors: dict[str, int] = {spec_name: 0 for spec_name in spec_names}
@@ -659,6 +828,9 @@ def build_ats_leaderboard(
                     game_date=game_date,
                     pitcher=str(line["pitcher"]),
                     opponent_team=str(line["opponent_team"]),
+                    predicted_strikeouts=predicted_strikeouts,
+                    actual_strikeouts=float(actual_strikeouts),
+                    line_value=float(line["line"]),
                     comparison=comparison,
                 )
             )
@@ -691,6 +863,46 @@ def build_ats_leaderboard(
                         "ats_outcome": bookmaker_comparison["ats_outcome"],
                     }
                 )
+    return resolved_line_database, spec_records, spec_book_records, prediction_errors
+
+
+def build_ats_leaderboard(
+    *,
+    starts: pd.DataFrame,
+    model_bundles: dict[str, tuple[object, dict]],
+    spec_names: list[str],
+    consensus_spec_names: list[str] | None = None,
+    saved_consensus_groups: list[dict] | None = None,
+    archive_rows: list[dict] | None = None,
+    evaluation_rows: list[dict] | None = None,
+    line_database: dict[str, int] | None = None,
+    recompute_missing_predictions: bool = True,
+) -> dict:
+    if not spec_names:
+        return {
+            "generated_at": _generated_at(),
+            "line_database": line_database or summarize_ats_line_database(starts=starts),
+            "bucket_labels": _bucket_labels(),
+            "consensus": {
+                "selected_specs": [],
+                "windows": [],
+            },
+            "saved_consensuses": {
+                "windows": [],
+            },
+            "windows": [],
+        }
+    resolved_line_database, spec_records, spec_book_records, prediction_errors = _collect_leaderboard_prediction_sets(
+        starts=starts,
+        model_bundles=model_bundles,
+        spec_names=spec_names,
+        archive_rows=archive_rows,
+        evaluation_rows=evaluation_rows,
+        line_database=line_database,
+        recompute_missing_predictions=recompute_missing_predictions,
+    )
+    today = pd.Timestamp.today().normalize()
+    selected_consensus_specs = _consensus_spec_names(spec_names, consensus_spec_names)
 
     windows: list[dict] = []
     for window in WINDOW_DEFINITIONS:
@@ -766,4 +978,133 @@ def build_ats_leaderboard(
             ),
         },
         "windows": windows,
+    }
+
+
+def build_model_detail(
+    *,
+    starts: pd.DataFrame,
+    model_bundles: dict[str, tuple[object, dict]],
+    target_kind: str,
+    target_name: str,
+    target_spec_names: list[str],
+    requested_spec_names: list[str] | None = None,
+    target_group_id: str | None = None,
+    archive_rows: list[dict] | None = None,
+    evaluation_rows: list[dict] | None = None,
+    line_database: dict[str, int] | None = None,
+    recompute_missing_predictions: bool = False,
+) -> dict:
+    available_spec_names = list(dict.fromkeys(str(spec_name) for spec_name in target_spec_names if str(spec_name)))
+    resolved_line_database, spec_records, spec_book_records, prediction_errors = _collect_leaderboard_prediction_sets(
+        starts=starts,
+        model_bundles=model_bundles,
+        spec_names=available_spec_names,
+        archive_rows=archive_rows,
+        evaluation_rows=evaluation_rows,
+        line_database=line_database,
+        recompute_missing_predictions=recompute_missing_predictions,
+    )
+    today = pd.Timestamp.today().normalize()
+
+    if target_kind == "spec":
+        target_spec_name = str(target_name)
+        records = list(spec_records.get(target_spec_name, []))
+        metadata = (model_bundles.get(target_spec_name) or (None, {}))[1]
+        windows = []
+        for window in WINDOW_DEFINITIONS:
+            filtered_records = _filter_records_for_window(
+                records,
+                as_of_date=today,
+                days=window["days"],
+                end_offset_days=window.get("end_offset_days"),
+            )
+            filtered_book_records = _filter_records_for_window(
+                spec_book_records.get(target_spec_name, []),
+                as_of_date=today,
+                days=window["days"],
+                end_offset_days=window.get("end_offset_days"),
+            )
+            summary = _summarize_spec_records(
+                filtered_records,
+                spec_name=target_spec_name,
+                model_type=str(metadata.get("model_type", DEFAULT_MODEL_TYPE)),
+            )
+            summary["prediction_errors"] = prediction_errors.get(target_spec_name, 0)
+            summary["book_rows"] = _summarize_book_records(filtered_book_records)
+            windows.append(
+                {
+                    "key": str(window["key"]),
+                    "label": str(window["label"]),
+                    "summary": summary,
+                }
+            )
+        return {
+            "generated_at": _generated_at(),
+            "kind": "spec",
+            "name": target_spec_name,
+            "model_type": str(metadata.get("model_type", DEFAULT_MODEL_TYPE)),
+            "model_label": MODEL_CATALOG.get(
+                str(metadata.get("model_type", DEFAULT_MODEL_TYPE)),
+                {},
+            ).get("label", str(metadata.get("model_type", DEFAULT_MODEL_TYPE))),
+            "line_database": resolved_line_database,
+            "bucket_labels": _bucket_labels(),
+            "windows": windows,
+            "pitcher_side_accuracy": _rank_pitcher_ats_rows(records),
+            "pitcher_proximity": _rank_pitcher_proximity_rows(records),
+        }
+
+    selected_spec_names = _consensus_spec_names(available_spec_names, target_spec_names)
+    overlap_records = _build_consensus_overlap_records(
+        spec_records=spec_records,
+        selected_spec_names=selected_spec_names,
+    )
+    windows = []
+    for window in WINDOW_DEFINITIONS:
+        filtered_records = _filter_records_for_window(
+            overlap_records,
+            as_of_date=today,
+            days=window["days"],
+            end_offset_days=window.get("end_offset_days"),
+        )
+        summary = _summarize_consensus_records(
+            filtered_records,
+            selected_spec_names=selected_spec_names,
+            requested_spec_names=requested_spec_names or target_spec_names,
+            name=target_name,
+            group_id=target_group_id,
+        )
+        summary["buckets"] = _consensus_bucket_summary(
+            filtered_records,
+            edge_field="consensus_abs_edge",
+        )
+        windows.append(
+            {
+                "key": str(window["key"]),
+                "label": str(window["label"]),
+                "summary": summary,
+            }
+        )
+    return {
+        "generated_at": _generated_at(),
+        "kind": "consensus",
+        "name": target_name,
+        "group_id": target_group_id,
+        "requested_specs": requested_spec_names or target_spec_names,
+        "selected_specs": selected_spec_names,
+        "missing_specs": [spec_name for spec_name in (requested_spec_names or target_spec_names) if spec_name not in selected_spec_names],
+        "line_database": resolved_line_database,
+        "bucket_labels": _bucket_labels(),
+        "windows": windows,
+        "pitcher_side_accuracy": _rank_pitcher_ats_rows(
+            [
+                {
+                    **record,
+                    "predicted_edge": record["consensus_edge"],
+                }
+                for record in overlap_records
+            ]
+        ),
+        "pitcher_proximity": _rank_pitcher_proximity_rows(overlap_records),
     }

@@ -1980,6 +1980,33 @@ button {
   color: var(--ink);
 }
 
+.model-detail-form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.model-detail-target-help {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+}
+
+.model-detail-form button {
+  justify-self: start;
+}
+
+.model-detail-consensus-meta {
+  margin-top: 16px;
+}
+
+.model-detail-pitcher-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.model-detail-ranking-list {
+  display: grid;
+  gap: 12px;
+}
+
 .leaderboard-sync-form button:disabled {
   cursor: not-allowed;
   opacity: 0.58;
@@ -2176,6 +2203,7 @@ button {
   .predict-form,
   .slate-custom-form,
   .today-run-form,
+  .model-detail-form,
   .tuner-toolbar,
   .automation-grid,
   .feature-impact-columns,

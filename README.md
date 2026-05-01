@@ -267,12 +267,18 @@ The local Flask app currently includes:
 - automatic fallback from the requested slate date to the next eligible regular-season or postseason slate
 - a clear "No upcoming games" state when nothing eligible exists within the next 30 days
 - a dedicated model tuner page
+- a dedicated model-details page that lets one saved model or saved consensus be inspected at a time through leaderboard-style windows plus pitcher-level ATS and strikeout-proximity rankings
 - a dedicated archive page for filtered prediction review and saved review bundles
 - a dedicated backtests page for historical replay, grouped summaries, and local report saves
 - spec-based prediction selection on workbench and slate pages
 - Today-page execution can target one trained saved spec or one saved consensus group, allows partial line coverage, and leaves unmatched pitchers annotated instead of retrying once the day already has some saved lines
 - optional betting-line comparison on single-matchup and slate predictions
 - a dedicated ATS leaderboard page for saved specs with a responsive card layout
+- a dedicated model-details page with a single-target dropdown for saved models and saved consensus groups
+  - it reuses the leaderboard-style window summaries for the selected target instead of forcing cross-page filtering
+  - saved models keep their per-book ATS breakdowns inside the detail view
+  - saved consensus detail windows show both threshold summaries and edge-range buckets, with consensus edge ranges driven by the average line difference across the selected models
+  - pitcher drilldowns include most-accurate and least-accurate ATS leaderboards plus separate most-accurate and least-accurate strikeout-proximity leaderboards
 - per-model leaderboard card expansions showing ATS performance against each stored bookmaker quote directly
   - a custom consensus pane that updates immediately when saved-spec selections change and shows ATS results only for matchups where every selected model agreed on the same non-push side of the saved line
   - named saved consensus groupings with a saved-consensuses menu that ranks every grouping in leaderboard-style windows and supports one-click deletion

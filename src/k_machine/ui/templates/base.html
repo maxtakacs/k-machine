@@ -23,6 +23,7 @@
           <a class="{% if active_page == 'home' %}active{% endif %}" href="{{ url_for('index') }}">Workbench</a>
           <a class="{% if active_page == 'today' %}active{% endif %}" href="{{ url_for('today_page') }}">Today</a>
           <a class="{% if active_page == 'slate' %}active{% endif %}" href="{{ url_for('slate_page') }}">Slate</a>
+          <a class="{% if active_page == 'model_details' %}active{% endif %}" href="{{ url_for('model_details_page') }}">Model Details</a>
           <a class="{% if active_page == 'archive' %}active{% endif %}" href="{{ url_for('archive_page') }}">Archive</a>
           <a class="{% if active_page == 'backtests' %}active{% endif %}" href="{{ url_for('backtests_page') }}">Backtests</a>
           <a class="{% if active_page == 'model_tuner' %}active{% endif %}" href="{{ url_for('model_tuner_page') }}">Model Tuner</a>
