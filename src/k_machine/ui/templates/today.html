@@ -166,7 +166,10 @@
                     <span class="summary-label">Strikeout line</span>
                     {% if line_summary %}
                     <strong>{{ "%.2f"|format(line_summary.line) }}</strong>
-                    <p>{{ line_summary.bookmaker_count }} book{{ "" if line_summary.bookmaker_count == 1 else "s" }} · {{ "%.2f"|format(line_summary.line_min) }} to {{ "%.2f"|format(line_summary.line_max) }}</p>
+                    <p>
+                      {{ line_summary.selected_bookmaker_title or line_summary.selected_bookmaker_key or (line_summary.bookmaker_count ~ " book" ~ ("" if line_summary.bookmaker_count == 1 else "s")) }}
+                      · {{ "%.2f"|format(line_summary.line_min) }} to {{ "%.2f"|format(line_summary.line_max) }}
+                    </p>
                     {% else %}
                     <strong>Missing</strong>
                     <p>Pull and save today's line before this page can run.</p>
@@ -221,11 +224,24 @@
             {% endfor %}
           </select>
         </label>
+        <label>
+          <span>Strikeout line source</span>
+          <select name="bookmaker_filter">
+            {% for option in bookmaker_options %}
+            <option value="{{ option.value }}" {% if option.value == today_form.bookmaker_filter %}selected{% endif %}>
+              {{ option.label }}
+            </option>
+            {% endfor %}
+          </select>
+        </label>
         {% if today_target_options %}
         <p class="table-subtext today-target-help">
           {% for option in today_target_options %}
           {% if option.value == today_form.target %}
-          {{ option.description }}
+          {{ option.description }} · comparing against
+          {% for book_option in bookmaker_options %}
+          {% if book_option.value == today_form.bookmaker_filter %}{{ book_option.label }}{% endif %}
+          {% endfor %}
           {% endif %}
           {% endfor %}
         </p>
@@ -336,7 +352,9 @@
                 <td>
                   {% if first_line and first_line.available %}
                   <div>{{ "%.2f"|format(first_line.line) }}</div>
-                  <div class="table-subtext">{{ first_line.bookmaker_count }} book{{ "" if first_line.bookmaker_count == 1 else "s" }}</div>
+                  <div class="table-subtext">
+                    {{ first_line.selected_bookmaker_title or first_line.selected_bookmaker_key or (first_line.bookmaker_count ~ " book" ~ ("" if first_line.bookmaker_count == 1 else "s")) }}
+                  </div>
                   {% if first_line.bookmakers %}
                   <details class="book-breakdown book-breakdown-compact">
                     <summary>View books</summary>

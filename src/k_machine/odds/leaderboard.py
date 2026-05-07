@@ -7,6 +7,9 @@ from k_machine.config import ATS_EDGE_BUCKETS, DEFAULT_MODEL_TYPE, MODEL_CATALOG
 from k_machine.odds.cache import load_line_history, load_selected_lines
 from k_machine.odds.service import (
     compare_prediction_to_line,
+    filter_line_summary_to_bookmaker,
+    bookmaker_filter_matches,
+    normalize_bookmaker_filter,
     lookup_actual_strikeouts,
     normalize_game_day,
     normalize_pitcher_key,
@@ -48,11 +51,31 @@ def collect_ats_evaluation_rows(
     starts: pd.DataFrame,
     selected_lines: list[dict] | None = None,
     line_history: list[dict] | None = None,
+    bookmaker_filter: str | None = None,
 ) -> tuple[list[dict], dict[str, int]]:
     available_selected_lines = selected_lines if selected_lines is not None else load_selected_lines()
     available_line_history = line_history if line_history is not None else load_line_history()
+    filtered_selected_lines = [
+        filtered_line
+        for line in available_selected_lines
+        if (filtered_line := filter_line_summary_to_bookmaker(line, bookmaker_filter)) is not None
+    ]
+    normalized_filter = normalize_bookmaker_filter(bookmaker_filter)
+    filtered_line_history = (
+        available_line_history
+        if normalized_filter == "all"
+        else [
+            quote
+            for quote in available_line_history
+            if bookmaker_filter_matches(
+                quote.get("bookmaker_key"),
+                quote.get("bookmaker_title"),
+                normalized_filter,
+            )
+        ]
+    )
     evaluation_rows: list[dict] = []
-    for line in available_selected_lines:
+    for line in filtered_selected_lines:
         game_date = normalize_game_day(pd.to_datetime(line["game_date"]))
         actual_strikeouts = lookup_actual_strikeouts(
             starts=starts,
@@ -71,8 +94,8 @@ def collect_ats_evaluation_rows(
             }
         )
     return evaluation_rows, summarize_ats_line_database_rows(
-        selected_lines=available_selected_lines,
-        line_history=available_line_history,
+        selected_lines=filtered_selected_lines,
+        line_history=filtered_line_history,
         evaluation_rows=evaluation_rows,
     )
 
@@ -96,11 +119,13 @@ def summarize_ats_line_database(
     starts: pd.DataFrame,
     selected_lines: list[dict] | None = None,
     line_history: list[dict] | None = None,
+    bookmaker_filter: str | None = None,
 ) -> dict[str, int]:
     _, summary = collect_ats_evaluation_rows(
         starts=starts,
         selected_lines=selected_lines,
         line_history=line_history,
+        bookmaker_filter=bookmaker_filter,
     )
     return summary
 
@@ -158,7 +183,12 @@ def _archive_rows_by_spec_matchup(archive_rows: list[dict]) -> dict[tuple[str, s
     return latest_rows
 
 
-def _line_summary_from_archive_row(row: dict, fallback_line: dict) -> dict:
+def _line_summary_from_archive_row(row: dict, fallback_line: dict, bookmaker_filter: str | None) -> dict | None:
+    filtered_fallback = filter_line_summary_to_bookmaker(fallback_line, bookmaker_filter)
+    if filtered_fallback is None:
+        return None
+    if normalize_bookmaker_filter(bookmaker_filter) != "all":
+        return filtered_fallback
     if row.get("line") is not None:
         return {
             "line": float(row["line"]),
@@ -168,7 +198,7 @@ def _line_summary_from_archive_row(row: dict, fallback_line: dict) -> dict:
             "source": row.get("line_source") or row.get("source"),
             "retrieved_at": row.get("line_retrieved_at") or row.get("retrieved_at"),
         }
-    return fallback_line
+    return filtered_fallback
 
 
 def _record_from_prediction(
@@ -723,6 +753,7 @@ def _collect_leaderboard_prediction_sets(
     evaluation_rows: list[dict] | None = None,
     line_database: dict[str, int] | None = None,
     recompute_missing_predictions: bool = True,
+    bookmaker_filter: str | None = None,
 ) -> tuple[dict[str, int], dict[str, list[dict]], dict[str, list[dict]], dict[str, int]]:
     resolved_evaluation_rows = evaluation_rows
     resolved_line_database = line_database
@@ -733,6 +764,7 @@ def _collect_leaderboard_prediction_sets(
             starts=starts,
             selected_lines=selected_lines,
             line_history=line_history,
+            bookmaker_filter=bookmaker_filter,
         )
 
     archived_predictions = _archive_rows_by_spec_matchup(archive_rows or [])
@@ -756,7 +788,10 @@ def _collect_leaderboard_prediction_sets(
             metadata = {}
             if archived_row is not None and archived_row.get("predicted_strikeouts") is not None:
                 predicted_strikeouts = float(archived_row["predicted_strikeouts"])
-                line_summary = _line_summary_from_archive_row(archived_row, line)
+                line_summary = _line_summary_from_archive_row(archived_row, line, bookmaker_filter)
+                if line_summary is None:
+                    prediction_errors[spec_name] += 1
+                    continue
                 comparison = compare_prediction_to_line(
                     predicted_strikeouts=predicted_strikeouts,
                     line_summary=line_summary,
@@ -877,6 +912,7 @@ def build_ats_leaderboard(
     evaluation_rows: list[dict] | None = None,
     line_database: dict[str, int] | None = None,
     recompute_missing_predictions: bool = True,
+    bookmaker_filter: str | None = None,
 ) -> dict:
     if not spec_names:
         return {
@@ -900,6 +936,7 @@ def build_ats_leaderboard(
         evaluation_rows=evaluation_rows,
         line_database=line_database,
         recompute_missing_predictions=recompute_missing_predictions,
+        bookmaker_filter=bookmaker_filter,
     )
     today = pd.Timestamp.today().normalize()
     selected_consensus_specs = _consensus_spec_names(spec_names, consensus_spec_names)
@@ -994,6 +1031,7 @@ def build_model_detail(
     evaluation_rows: list[dict] | None = None,
     line_database: dict[str, int] | None = None,
     recompute_missing_predictions: bool = False,
+    bookmaker_filter: str | None = None,
 ) -> dict:
     available_spec_names = list(dict.fromkeys(str(spec_name) for spec_name in target_spec_names if str(spec_name)))
     resolved_line_database, spec_records, spec_book_records, prediction_errors = _collect_leaderboard_prediction_sets(
@@ -1004,6 +1042,7 @@ def build_model_detail(
         evaluation_rows=evaluation_rows,
         line_database=line_database,
         recompute_missing_predictions=recompute_missing_predictions,
+        bookmaker_filter=bookmaker_filter,
     )
     today = pd.Timestamp.today().normalize()
 

@@ -54,11 +54,15 @@ from k_machine.odds.consensus_groups import (
 )
 from k_machine.odds.leaderboard import build_ats_leaderboard, summarize_ats_line_database
 from k_machine.odds.leaderboard import build_model_detail
+from k_machine.odds.cache import load_selected_lines
 from k_machine.odds.service import (
+    ALL_BOOKMAKER_FILTER,
+    available_bookmaker_options,
     build_matchup_line_context,
     find_cached_line_summary,
     line_comparison_allowed_for_date,
     line_context_to_comparison,
+    normalize_bookmaker_filter,
 )
 from k_machine.predict.service import load_model_bundle, predict_matchup
 from k_machine.runtime.sync import RuntimeSyncResult, ensure_runtime_current
@@ -422,6 +426,35 @@ def create_app() -> Flask:
     def set_selected_consensus_spec_names(spec_names: list[str]) -> None:
         session["leaderboard_consensus_spec_names"] = [str(spec_name).strip() for spec_name in spec_names if str(spec_name).strip()]
 
+    def get_today_bookmaker_filter() -> str:
+        return normalize_bookmaker_filter(session.get("today_bookmaker_filter"))
+
+    def set_today_bookmaker_filter(bookmaker_filter: str | None) -> None:
+        session["today_bookmaker_filter"] = normalize_bookmaker_filter(bookmaker_filter)
+
+    def get_leaderboard_bookmaker_filter() -> str:
+        return normalize_bookmaker_filter(session.get("leaderboard_bookmaker_filter"))
+
+    def set_leaderboard_bookmaker_filter(bookmaker_filter: str | None) -> None:
+        session["leaderboard_bookmaker_filter"] = normalize_bookmaker_filter(bookmaker_filter)
+
+    def current_bookmaker_options() -> list[dict]:
+        return available_bookmaker_options(load_selected_lines())
+
+    def resolve_bookmaker_filter(bookmaker_filter: str | None, options: list[dict]) -> str:
+        normalized = normalize_bookmaker_filter(bookmaker_filter)
+        available_values = {str(option["value"]) for option in options}
+        if normalized in available_values:
+            return normalized
+        return ALL_BOOKMAKER_FILTER
+
+    def bookmaker_filter_label(bookmaker_filter: str, options: list[dict]) -> str:
+        normalized = normalize_bookmaker_filter(bookmaker_filter)
+        for option in options:
+            if str(option["value"]) == normalized:
+                return str(option["label"])
+        return "All books"
+
     def consume_leaderboard_flash_messages() -> dict[str, str | None]:
         stored = session.pop("leaderboard_flash_messages", None)
         if not isinstance(stored, dict):
@@ -527,6 +560,7 @@ def create_app() -> Flask:
             saved_consensus_groups=context.get("saved_consensus_groups", []),
             archive_rows=archive_rows,
             recompute_missing_predictions=False,
+            bookmaker_filter=context["leaderboard_form"]["bookmaker_filter"],
         )
         context["leaderboard_result"] = leaderboard_result
         return leaderboard_result
@@ -587,6 +621,7 @@ def create_app() -> Flask:
             target_group_id=target.get("group_id"),
             archive_rows=archive_rows,
             recompute_missing_predictions=False,
+            bookmaker_filter=context["leaderboard_form"]["bookmaker_filter"],
         )
         context["model_detail_result"] = detail_result
         if unavailable_specs and target["kind"] == "consensus":
@@ -602,6 +637,12 @@ def create_app() -> Flask:
         active_spec_name = str(active_spec.get("name", "active"))
         saved_specs = current_saved_specs()
         saved_consensus_groups = load_saved_consensus_groups()
+        bookmaker_options = current_bookmaker_options()
+        today_bookmaker_filter = resolve_bookmaker_filter(get_today_bookmaker_filter(), bookmaker_options)
+        leaderboard_bookmaker_filter = resolve_bookmaker_filter(
+            get_leaderboard_bookmaker_filter(),
+            bookmaker_options,
+        )
         selected_consensus_spec_names = get_selected_consensus_spec_names()
         selected_spec_names = [active_spec_name]
         archive_rows = load_prediction_archive()
@@ -655,6 +696,7 @@ def create_app() -> Flask:
             "slate_preview_show_banner": True,
             "today_form": {
                 "target": default_today_target,
+                "bookmaker_filter": today_bookmaker_filter,
             },
             "today_preview": None,
             "today_result": None,
@@ -724,6 +766,10 @@ def create_app() -> Flask:
             "leaderboard_result": None,
             "leaderboard_tracked_spec_names": [],
             "leaderboard_omitted_spec_names": [],
+            "bookmaker_options": bookmaker_options,
+            "leaderboard_form": {
+                "bookmaker_filter": leaderboard_bookmaker_filter,
+            },
             "feature_impact_snapshot": load_feature_impact_snapshot(),
             "odds_api_key_present": effective_odds_api_key_present(),
             "masked_odds_api_key": masked_odds_api_key(),
@@ -802,6 +848,7 @@ def create_app() -> Flask:
         game_date: str | pd.Timestamp,
         home_start: bool,
         starts: pd.DataFrame,
+        bookmaker_filter: str,
     ) -> dict | None:
         normalized_name = str(pitcher_name or "").strip()
         if not normalized_name or normalized_name.upper() == "TBD":
@@ -815,9 +862,10 @@ def create_app() -> Flask:
             pitcher=resolved_pitcher,
             opponent_team=opponent_team,
             home_start=home_start,
+            bookmaker_filter=bookmaker_filter,
         )
 
-    def hydrate_matchups_with_cached_lines(matchups: list[dict], *, starts: pd.DataFrame) -> list[dict]:
+    def hydrate_matchups_with_cached_lines(matchups: list[dict], *, starts: pd.DataFrame, bookmaker_filter: str) -> list[dict]:
         for matchup in matchups:
             game_date = matchup.get("game_date") or matchup.get("display_date") or matchup.get("selected_date")
             if not game_date:
@@ -828,6 +876,7 @@ def create_app() -> Flask:
                 game_date=game_date,
                 home_start=False,
                 starts=starts,
+                bookmaker_filter=bookmaker_filter,
             )
             home_line = _cached_pitcher_line_summary(
                 pitcher_name=matchup.get("home_pitcher", {}).get("name"),
@@ -835,6 +884,7 @@ def create_app() -> Flask:
                 game_date=game_date,
                 home_start=True,
                 starts=starts,
+                bookmaker_filter=bookmaker_filter,
             )
             matchup.setdefault("away_pitcher", {})["line_summary"] = away_line
             matchup.setdefault("home_pitcher", {})["line_summary"] = home_line
@@ -977,7 +1027,11 @@ def create_app() -> Flask:
             pd.to_datetime(context["today"]),
             search_upcoming=False,
         )
-        hydrate_matchups_with_cached_lines(preview.get("matchups", []), starts=app_state.starts)
+        hydrate_matchups_with_cached_lines(
+            preview.get("matchups", []),
+            starts=app_state.starts,
+            bookmaker_filter=context["today_form"]["bookmaker_filter"],
+        )
         context["today_preview"] = preview
         return preview
 
@@ -1264,6 +1318,13 @@ def create_app() -> Flask:
     @app.get("/today")
     def today_page() -> str:
         context = base_context()
+        requested_bookmaker_filter = request.args.get("bookmaker_filter")
+        if requested_bookmaker_filter is not None:
+            context["today_form"]["bookmaker_filter"] = resolve_bookmaker_filter(
+                requested_bookmaker_filter,
+                context["bookmaker_options"],
+            )
+            set_today_bookmaker_filter(context["today_form"]["bookmaker_filter"])
         try:
             populate_today_preview(context)
         except Exception as exc:  # noqa: BLE001
@@ -1291,6 +1352,13 @@ def create_app() -> Flask:
     @app.get("/leaderboard")
     def leaderboard_page() -> str:
         context = base_context()
+        requested_bookmaker_filter = request.args.get("bookmaker_filter")
+        if requested_bookmaker_filter is not None:
+            context["leaderboard_form"]["bookmaker_filter"] = resolve_bookmaker_filter(
+                requested_bookmaker_filter,
+                context["bookmaker_options"],
+            )
+            set_leaderboard_bookmaker_filter(context["leaderboard_form"]["bookmaker_filter"])
         try:
             populate_leaderboard_result(
                 context,
@@ -1303,13 +1371,18 @@ def create_app() -> Flask:
 
     @app.post("/leaderboard/consensus/select")
     def leaderboard_consensus_select() -> str:
+        bookmaker_filter = resolve_bookmaker_filter(
+            request.form.get("bookmaker_filter"),
+            current_bookmaker_options(),
+        )
+        set_leaderboard_bookmaker_filter(bookmaker_filter)
         if request.form.get("clear_consensus") == "1":
             set_selected_consensus_spec_names([])
         else:
             set_selected_consensus_spec_names(
                 [spec_name.strip() for spec_name in request.form.getlist("consensus_spec") if spec_name.strip()]
             )
-        return redirect(url_for("leaderboard_page"))
+        return redirect(url_for("leaderboard_page", bookmaker_filter=bookmaker_filter))
 
     @app.post("/leaderboard/consensus/save")
     def leaderboard_consensus_save() -> str:
@@ -1334,8 +1407,19 @@ def create_app() -> Flask:
     @app.post("/leaderboard/sync")
     def leaderboard_sync() -> str:
         context = base_context()
+        posted_bookmaker_filter = request.form.get("bookmaker_filter")
+        if posted_bookmaker_filter is not None:
+            context["leaderboard_form"]["bookmaker_filter"] = resolve_bookmaker_filter(
+                posted_bookmaker_filter,
+                context["bookmaker_options"],
+            )
+            set_leaderboard_bookmaker_filter(context["leaderboard_form"]["bookmaker_filter"])
         try:
-            before_sync = summarize_ats_line_database(starts=app_state.starts)
+            bookmaker_filter = context["leaderboard_form"]["bookmaker_filter"]
+            before_sync = summarize_ats_line_database(
+                starts=app_state.starts,
+                bookmaker_filter=bookmaker_filter,
+            )
             sync_result = ensure_runtime_current(
                 requested_spec_names=[app_state.active_spec_name],
                 force_refresh_corpus=True,
@@ -1397,7 +1481,7 @@ def create_app() -> Flask:
                         f"{'' if created_predictions == 1 else 's'}."
                     )
             set_leaderboard_flash_messages(leaderboard_message=context["leaderboard_message"])
-            return redirect(url_for("leaderboard_page"))
+            return redirect(url_for("leaderboard_page", bookmaker_filter=bookmaker_filter))
         except Exception as exc:  # noqa: BLE001
             context["error"] = str(exc)
         return render_leaderboard(context)
@@ -1618,7 +1702,12 @@ def create_app() -> Flask:
         context = base_context()
         context["today_form"] = {
             "target": request.form.get("today_target", context["today_form"]["target"]).strip(),
+            "bookmaker_filter": resolve_bookmaker_filter(
+                request.form.get("bookmaker_filter"),
+                context["bookmaker_options"],
+            ),
         }
+        set_today_bookmaker_filter(context["today_form"]["bookmaker_filter"])
         try:
             today_preview = populate_today_preview(context)
             if not today_preview.get("has_games"):
@@ -1638,12 +1727,21 @@ def create_app() -> Flask:
                 compare_to_line=True,
                 refresh_live_lines=True,
                 search_upcoming=False,
+                bookmaker_filter=context["today_form"]["bookmaker_filter"],
             )
-            hydrate_matchups_with_cached_lines(today_result.get("matchups", []), starts=sync_result.starts)
+            hydrate_matchups_with_cached_lines(
+                today_result.get("matchups", []),
+                starts=sync_result.starts,
+                bookmaker_filter=context["today_form"]["bookmaker_filter"],
+            )
             context["today_result"] = today_result
             context["today_pick_export"] = build_today_pick_export(today_result)
+            selected_book_label = bookmaker_filter_label(
+                context["today_form"]["bookmaker_filter"],
+                context["bookmaker_options"],
+            )
             context["today_message"] = (
-                f"Ran {selection_label} against the saved strikeout lines for today's slate."
+                f"Ran {selection_label} against the {selected_book_label.lower()} strikeout lines for today's slate."
             )
             if total_starter_count and saved_line_count < total_starter_count:
                 context["warning"] = (

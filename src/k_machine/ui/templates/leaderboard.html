@@ -81,7 +81,20 @@
       </summary>
       <div class="leaderboard-section-body">
         <div class="leaderboard-block-actions leaderboard-block-actions-inline">
+          <form class="leaderboard-sync-form" method="get" action="{{ url_for('leaderboard_page') }}">
+            <label>
+              <span class="summary-label">Line source</span>
+              <select name="bookmaker_filter" onchange="this.form.requestSubmit()">
+                {% for option in bookmaker_options %}
+                <option value="{{ option.value }}" {% if option.value == leaderboard_form.bookmaker_filter %}selected{% endif %}>
+                  {{ option.label }}
+                </option>
+                {% endfor %}
+              </select>
+            </label>
+          </form>
           <form class="leaderboard-sync-form" method="post" action="{{ url_for('leaderboard_sync') }}">
+            <input type="hidden" name="bookmaker_filter" value="{{ leaderboard_form.bookmaker_filter }}">
             <button
               class="secondary-button"
               type="submit"
@@ -134,6 +147,7 @@
 
       {% set trained_specs = saved_specs | selectattr('has_trained_model') | list %}
       <form class="leaderboard-consensus-form" method="post" action="{{ url_for('leaderboard_consensus_select') }}">
+        <input type="hidden" name="bookmaker_filter" value="{{ leaderboard_form.bookmaker_filter }}">
         <div class="leaderboard-consensus-picker">
           {% for spec in trained_specs %}
           <label class="leaderboard-consensus-option">
@@ -341,7 +355,7 @@
             <h2>ATS results.</h2>
           </div>
           <p class="block-copy">
-            Ranked by graded ATS performance across the stored windows.
+            Ranked by graded ATS performance across the stored windows for the selected line source.
           </p>
         </div>
       </summary>

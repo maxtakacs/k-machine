@@ -272,6 +272,7 @@ The local Flask app currently includes:
 - a dedicated backtests page for historical replay, grouped summaries, and local report saves
 - spec-based prediction selection on workbench and slate pages
 - Today-page execution can target one trained saved spec or one saved consensus group, allows partial line coverage, and leaves unmatched pitchers annotated instead of retrying once the day already has some saved lines
+- Today and leaderboard line comparisons can be switched between the saved all-book consensus line and one saved sportsbook at a time
 - optional betting-line comparison on single-matchup and slate predictions
 - a dedicated ATS leaderboard page for saved specs with a responsive card layout
 - a dedicated model-details page with a single-target dropdown for saved models and saved consensus groups
@@ -388,6 +389,7 @@ The betting-line workflow currently supports:
 - local line caching in `data/odds/pitcher_strikeout_lines.json`
 - permanent raw quote history in `data/odds/pitcher_strikeout_line_history.json`
 - permanent matchup-level selected lines in `data/odds/selected_strikeout_lines.json`
+- each selected-line row preserves the saved per-book quote list, which is what powers single-book filtering on Today and Leaderboard
 - saved named consensus model groups in `data/odds/saved_consensus_groups.json`
 - one-time matchup selection, so once a pitcher-game line is saved locally it is not re-requested from the provider
 - cache-first line reuse so the app does not re-request unsaved lines unnecessarily

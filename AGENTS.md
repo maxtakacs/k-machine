@@ -425,6 +425,7 @@ Important behavior:
 
 - Historical and live quotes are normalized into a common shape.
 - Selected lines are derived and stored so the system does not need to hit the provider again for the same matchup.
+- Each selected-line row keeps the underlying saved bookmaker quotes, so shared grading/presentation code can switch between the all-book consensus line and one saved sportsbook line.
 
 ### `src/k_machine/odds/service.py`
 
@@ -477,6 +478,7 @@ Important behavior:
 - `h2o_automl` saved specs are intentionally excluded from the leaderboard grading stack because H2O runtime startup is too expensive for normal page loads.
 - The UI auto-grades every trained saved spec on `/leaderboard` again. The page is kept manageable with collapsible line-database, consensus, and per-window result sections instead of hiding models from the default leaderboard.
 - Normal leaderboard page loads use raw archive rows only as cached prediction inputs and do not resettle the archive; archive settlement remains part of the archive review and explicit leaderboard sync flows.
+- Leaderboard grading can be filtered to `all books` or to one saved sportsbook at a time; when a single book is selected, settled matchup counts and ATS records are recomputed only from saved matchups that include that book.
 - Supports saved consensus groups and selected consensus sets.
 - Exposes the richer raw ATS record path used by the model-details page for pitcher-level ATS and strikeout-proximity rankings.
 - Produces all-time, 30-day, 7-day, and 1-day style windows in the UI.
@@ -609,6 +611,7 @@ Why it exists:
 Why it is large:
 
 - It handles page rendering, form parsing, flash state, settings state, saved-spec operations, export actions, archive persistence, leaderboard session state, and automation configuration.
+- Leaderboard and Today bookmaker-filter session state also live here, while the actual line filtering stays down in `odds/service.py`.
 - It also owns the Today-page runner and the model-details dropdown drilldown route.
 
 Important design note:
@@ -633,7 +636,7 @@ Pages implemented:
 - `slate.html`
   - Daily slate preview and full-slate projection workflow.
 - `today.html`
-  - Current-day exact slate board with cached strikeout-line cards and a runner for one trained spec or one saved consensus group that allows partial line coverage and only retries a live pull when the day has zero saved lines.
+  - Current-day exact slate board with cached strikeout-line cards plus a bookmaker selector and a runner for one trained spec or one saved consensus group that allows partial line coverage and only retries a live pull when the day has zero saved lines.
 - `model_details.html`
   - Single-target saved-model or saved-consensus drilldown page that reuses leaderboard-style windows and adds pitcher-level ATS and strikeout-proximity rankings.
 - `tuner.html`
@@ -641,7 +644,7 @@ Pages implemented:
 - `automation.html`
   - Odds API key management and local daily line-pull automation controls.
 - `leaderboard.html`
-  - ATS leaderboard and consensus groups.
+  - ATS leaderboard and consensus groups, including the saved-bookmaker selector that can switch grading from the all-book consensus line to one sportsbook line.
 - `backtests.html`
   - Historical replay workflow.
 - `archive.html`
@@ -944,6 +947,7 @@ Do not build parallel logic unless you are intentionally replacing the shared pa
 ### 3. Respect the permanent selected-line policy
 
 - `selected_strikeout_lines.json` is meant to stop repeat provider pulls for the same matchup.
+- The Today and Leaderboard bookmaker selector must reuse the saved per-book quotes inside those selected-line rows rather than triggering new provider pulls just to change books.
 - Do not add code that casually bypasses this and re-hits the provider for already-saved matchups.
 
 ### 4. Respect packaged-mode path boundaries

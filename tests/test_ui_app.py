@@ -95,6 +95,7 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             ["active", "spec-1", "spec-2", "spec-3", "spec-4", "spec-5", "spec-6", "spec-7", "spec-8", "spec-9"],
         )
         self.assertFalse(leaderboard_mock.call_args.kwargs["recompute_missing_predictions"])
+        self.assertEqual(leaderboard_mock.call_args.kwargs["bookmaker_filter"], "all")
         self.assertEqual(
             render_mock.call_args.kwargs["leaderboard_omitted_spec_names"],
             [],
@@ -191,6 +192,7 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             leaderboard_mock.call_args.kwargs["consensus_spec_names"],
             ["spec-8", "spec-9"],
         )
+        self.assertEqual(leaderboard_mock.call_args.kwargs["bookmaker_filter"], "all")
 
     def test_leaderboard_backfills_missing_predictions_on_page_load(self) -> None:
         app_state = AppState(
@@ -472,6 +474,7 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
             leaderboard_mock.call_args.kwargs["consensus_spec_names"],
             ["active", "challenger"],
         )
+        self.assertEqual(leaderboard_mock.call_args.kwargs["bookmaker_filter"], "all")
 
     def test_leaderboard_uses_current_app_state_without_forcing_runtime_refresh(self) -> None:
         stale_starts = pd.DataFrame(
@@ -684,6 +687,10 @@ class LeaderboardRuntimeRefreshTests(unittest.TestCase):
         sync_mock.assert_called_once_with(
             requested_spec_names=["active"],
             force_refresh_corpus=True,
+        )
+        self.assertEqual(
+            render_mock.call_args.kwargs["leaderboard_form"]["bookmaker_filter"],
+            "all",
         )
         self.assertEqual(
             render_mock.call_args.kwargs["leaderboard_message"],
@@ -973,6 +980,7 @@ class TodayPageTests(unittest.TestCase):
             compare_to_line=True,
             refresh_live_lines=True,
             search_upcoming=False,
+            bookmaker_filter="all",
         )
         self.assertIn("Saved lines were available for 1 of 2 listed starters", render_mock.call_args.kwargs["warning"])
 
@@ -1098,10 +1106,11 @@ class TodayPageTests(unittest.TestCase):
             compare_to_line=True,
             refresh_live_lines=True,
             search_upcoming=False,
+            bookmaker_filter="all",
         )
         self.assertEqual(
             render_mock.call_args.kwargs["today_message"],
-            "Ran Morning Board against the saved strikeout lines for today's slate.",
+            "Ran Morning Board against the all books strikeout lines for today's slate.",
         )
         self.assertEqual(
             render_mock.call_args.kwargs["today_pick_export"]["plaintext"],
@@ -1200,6 +1209,7 @@ class ModelDetailsPageTests(unittest.TestCase):
         self.assertEqual(render_mock.call_args.kwargs["model_detail_form"]["target"], "consensus:group_1")
         self.assertEqual(detail_mock.call_args.kwargs["target_kind"], "consensus")
         self.assertEqual(detail_mock.call_args.kwargs["target_name"], "Favorites")
+        self.assertEqual(detail_mock.call_args.kwargs["bookmaker_filter"], "all")
 
 
 if __name__ == "__main__":

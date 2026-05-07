@@ -519,6 +519,7 @@ def _project_game_side(
     cutoff_date: pd.Timestamp,
     compare_to_line: bool = False,
     line_contexts: dict[str, dict] | None = None,
+    bookmaker_filter: str | None = None,
 ) -> dict:
     warnings = _game_warnings(game)
     row_id = _stable_row_id(game, opponent_team, home_start)
@@ -600,6 +601,7 @@ def _project_game_side(
                             home_start=bool(home_start),
                             predicted_strikeouts=float(result["predicted_strikeouts"]),
                             pitcher_team=result.get("pitcher_team"),
+                            bookmaker_filter=bookmaker_filter,
                         )
                     else:
                         line_context = line_contexts.get(
@@ -610,6 +612,7 @@ def _project_game_side(
                             line_context=line_context,
                             predicted_strikeouts=float(result["predicted_strikeouts"]),
                             game_date=game.game_date,
+                            bookmaker_filter=bookmaker_filter,
                         )
                 if representative_result is None:
                     representative_result = result
@@ -669,6 +672,7 @@ def project_daily_slate(
     refresh_live_lines: bool = True,
     search_upcoming: bool = False,
     max_days_ahead: int = DEFAULT_UPCOMING_SEARCH_DAYS,
+    bookmaker_filter: str | None = None,
 ) -> dict:
     slate_search = _resolve_slate_search(
         game_date,
@@ -739,6 +743,7 @@ def project_daily_slate(
             starts=starts,
             matchups=slate_matchups,
             refresh_live=refresh_live_lines,
+            bookmaker_filter=bookmaker_filter,
         )
         if compare_to_line
         else None
@@ -762,6 +767,7 @@ def project_daily_slate(
                 cutoff_date=cutoff_date,
                 compare_to_line=compare_to_line,
                 line_contexts=line_contexts,
+                bookmaker_filter=bookmaker_filter,
             )
         )
         rows.append(
@@ -781,6 +787,7 @@ def project_daily_slate(
                 cutoff_date=cutoff_date,
                 compare_to_line=compare_to_line,
                 line_contexts=line_contexts,
+                bookmaker_filter=bookmaker_filter,
             )
         )
 

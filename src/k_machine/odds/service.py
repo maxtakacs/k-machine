@@ -31,6 +31,7 @@ ODDS_API_RATE_LIMIT_STATUS = 429
 ODDS_API_MAX_RATE_LIMIT_RETRIES = max(int(os.environ.get("ODDS_API_MAX_RATE_LIMIT_RETRIES", "4")), 0)
 ODDS_API_RETRY_BASE_SECONDS = max(float(os.environ.get("ODDS_API_RETRY_BASE_SECONDS", "2.0")), 0.1)
 ODDS_API_RETRY_MAX_WAIT_SECONDS = max(float(os.environ.get("ODDS_API_RETRY_MAX_WAIT_SECONDS", "90.0")), 1.0)
+ALL_BOOKMAKER_FILTER = "all"
 
 
 def normalize_pitcher_key(name: str) -> str:
@@ -63,6 +64,54 @@ def normalize_game_day(game_date: pd.Timestamp) -> pd.Timestamp:
 
 def line_comparison_allowed_for_date(game_date: pd.Timestamp) -> bool:
     return True
+
+
+def normalize_bookmaker_filter(value: str | None) -> str:
+    normalized = " ".join(str(value or "").strip().casefold().split())
+    return normalized or ALL_BOOKMAKER_FILTER
+
+
+def bookmaker_filter_matches(
+    bookmaker_key: str | None,
+    bookmaker_title: str | None,
+    bookmaker_filter: str | None,
+) -> bool:
+    normalized_filter = normalize_bookmaker_filter(bookmaker_filter)
+    if normalized_filter == ALL_BOOKMAKER_FILTER:
+        return True
+    return normalized_filter in {
+        normalize_bookmaker_filter(bookmaker_key),
+        normalize_bookmaker_filter(bookmaker_title),
+    }
+
+
+def available_bookmaker_options(selected_lines: list[dict] | None = None) -> list[dict]:
+    lines = selected_lines if selected_lines is not None else load_selected_lines()
+    grouped: dict[str, dict[str, str]] = {}
+    for line in lines:
+        for bookmaker in line.get("bookmakers", []):
+            bookmaker_key = str(bookmaker.get("key") or "").strip()
+            bookmaker_title = str(bookmaker.get("title") or "").strip()
+            normalized_key = normalize_bookmaker_filter(bookmaker_key)
+            if normalized_key == ALL_BOOKMAKER_FILTER:
+                continue
+            existing = grouped.get(normalized_key)
+            if existing is None:
+                grouped[normalized_key] = {
+                    "value": normalized_key,
+                    "label": bookmaker_title or bookmaker_key or normalized_key.title(),
+                }
+                continue
+            if not existing["label"] and (bookmaker_title or bookmaker_key):
+                existing["label"] = bookmaker_title or bookmaker_key
+    options = [{"value": ALL_BOOKMAKER_FILTER, "label": "All books"}]
+    options.extend(
+        sorted(
+            grouped.values(),
+            key=lambda option: option["label"].casefold(),
+        )
+    )
+    return options
 
 
 TEAM_NAME_TO_CODE = {
@@ -193,6 +242,35 @@ def summarize_line_quotes(quotes: list[dict]) -> dict | None:
     }
 
 
+def filter_line_summary_to_bookmaker(
+    line_summary: dict | None,
+    bookmaker_filter: str | None = None,
+) -> dict | None:
+    if line_summary is None:
+        return None
+    normalized_filter = normalize_bookmaker_filter(bookmaker_filter)
+    if normalized_filter == ALL_BOOKMAKER_FILTER:
+        return line_summary
+    bookmakers = list(line_summary.get("bookmakers", []))
+    for bookmaker in bookmakers:
+        if not bookmaker_filter_matches(bookmaker.get("key"), bookmaker.get("title"), normalized_filter):
+            continue
+        bookmaker_line = bookmaker.get("line")
+        if bookmaker_line is None:
+            return None
+        return {
+            **line_summary,
+            "line": float(bookmaker_line),
+            "bookmaker_count": 1,
+            "line_min": float(bookmaker_line),
+            "line_max": float(bookmaker_line),
+            "bookmakers": [dict(bookmaker)],
+            "selected_bookmaker_key": bookmaker.get("key"),
+            "selected_bookmaker_title": bookmaker.get("title"),
+        }
+    return None
+
+
 def matchup_has_cached_quotes(
     *,
     game_date: pd.Timestamp,
@@ -302,6 +380,8 @@ def compare_prediction_to_line(
         "line_max": line_summary.get("line_max"),
         "source": line_summary.get("source"),
         "retrieved_at": line_summary.get("retrieved_at"),
+        "selected_bookmaker_key": line_summary.get("selected_bookmaker_key"),
+        "selected_bookmaker_title": line_summary.get("selected_bookmaker_title"),
         "bookmakers": line_summary.get("bookmakers", []),
         **market_summary,
     }
@@ -338,6 +418,7 @@ def find_cached_line_summary(
     pitcher: str,
     opponent_team: str,
     home_start: bool,
+    bookmaker_filter: str | None = None,
 ) -> dict | None:
     selected_line = _selected_line_for_matchup(
         selected_lines=load_selected_lines(),
@@ -347,7 +428,7 @@ def find_cached_line_summary(
         home_start=home_start,
     )
     if selected_line is not None:
-        return selected_line
+        return filter_line_summary_to_bookmaker(selected_line, bookmaker_filter)
     quotes = _quotes_for_matchup(
         quotes=load_line_cache(),
         game_date=game_date,
@@ -355,7 +436,7 @@ def find_cached_line_summary(
         opponent_team=opponent_team,
         home_start=home_start,
     )
-    return summarize_line_quotes(quotes)
+    return filter_line_summary_to_bookmaker(summarize_line_quotes(quotes), bookmaker_filter)
 
 
 def _to_eastern_local_date(value: str) -> pd.Timestamp:
@@ -786,6 +867,7 @@ def build_matchup_line_context(
     home_start: bool,
     refresh_live: bool,
     pitcher_team: str | None = None,
+    bookmaker_filter: str | None = None,
 ) -> dict:
     resolved_pitcher = resolve_pitcher_name(starts, pitcher)
     normalized_opponent = normalize_team_code(opponent_team)
@@ -811,6 +893,7 @@ def build_matchup_line_context(
         pitcher=resolved_pitcher,
         opponent_team=normalized_opponent,
         home_start=bool(home_start),
+        bookmaker_filter=bookmaker_filter,
     )
     actual_strikeouts = lookup_actual_strikeouts(
         starts=starts,
@@ -836,6 +919,7 @@ def build_line_comparison(
     home_start: bool,
     predicted_strikeouts: float,
     pitcher_team: str | None = None,
+    bookmaker_filter: str | None = None,
 ) -> dict | None:
     normalized_game_date = normalize_game_day(game_date)
     today = pd.Timestamp.today().normalize()
@@ -847,6 +931,7 @@ def build_line_comparison(
         home_start=home_start,
         refresh_live=normalized_game_date >= today,
         pitcher_team=pitcher_team,
+        bookmaker_filter=bookmaker_filter,
     )
     line_summary = line_context["line_summary"]
     if line_summary is None:
@@ -856,6 +941,7 @@ def build_line_comparison(
         line_context=line_context,
         predicted_strikeouts=predicted_strikeouts,
         game_date=normalized_game_date,
+        bookmaker_filter=bookmaker_filter,
     )
 
 
@@ -864,6 +950,7 @@ def build_slate_line_contexts(
     starts: pd.DataFrame,
     matchups: list[MatchupRequest],
     refresh_live: bool = True,
+    bookmaker_filter: str | None = None,
 ) -> dict[str, dict]:
     if not matchups:
         return {}
@@ -880,6 +967,7 @@ def build_slate_line_contexts(
                 pitcher=matchup.pitcher,
                 opponent_team=matchup.opponent_team,
                 home_start=matchup.home_start,
+                bookmaker_filter=bookmaker_filter,
             )
         )
         for matchup in matchups
@@ -894,6 +982,7 @@ def build_slate_line_contexts(
                     pitcher=matchup.pitcher,
                     opponent_team=matchup.opponent_team,
                     home_start=matchup.home_start,
+                    bookmaker_filter=bookmaker_filter,
                 )
             )
             for matchup in matchups
@@ -941,8 +1030,12 @@ def line_context_to_comparison(
     line_context: dict,
     predicted_strikeouts: float,
     game_date: pd.Timestamp,
+    bookmaker_filter: str | None = None,
 ) -> dict:
-    line_summary = line_context.get("line_summary")
+    line_summary = filter_line_summary_to_bookmaker(
+        line_context.get("line_summary"),
+        bookmaker_filter,
+    )
     if line_summary is None:
         return unavailable_line_comparison(game_date)
 
@@ -967,6 +1060,7 @@ def build_ats_metrics(
     evaluation_rows: pd.DataFrame,
     predictions: pd.Series | list[float],
     thresholds: list[float] | None = None,
+    bookmaker_filter: str | None = None,
 ) -> dict:
     thresholds = thresholds or ATS_EDGE_THRESHOLDS
     selected_lines = load_selected_lines()
@@ -989,6 +1083,7 @@ def build_ats_metrics(
             opponent_team=row.batting_team,
             home_start=bool(row.home_start),
         )
+        line_summary = filter_line_summary_to_bookmaker(line_summary, bookmaker_filter)
         if line_summary is None:
             continue
         comparison = compare_prediction_to_line(
